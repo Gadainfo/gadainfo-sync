@@ -1,6 +1,6 @@
 # gada_sync_core
 
-Pure Dart protocol models, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Durable storage, concrete HTTP transports, full response-schema validation and command execution are upcoming work.
+Pure Dart protocol models, durable queue behavior over a transactional persistence adapter, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Production encrypted platform storage, concrete HTTP transports, full response-schema validation and command execution are upcoming work.
 
 ```dart
 import 'package:gada_sync_core/gada_sync_core.dart';
@@ -31,4 +31,4 @@ if (result.status == SubmissionSyncStatus.completed) {
 
 Each pass processes one bounded batch. Concurrent calls on the same coordinator share a future. Storage adapters must serialize upload sessions per scope, persist receipts atomically and hold no database write transaction during network I/O. Transport adapters must enforce the deadline and bind credentials to the selected scope. Queue selection and scheduling determine when remaining or retryable work becomes eligible for another pass.
 
-See [the storage and transport contract](../../docs/SUBMISSION_SYNC.md) for the detailed adapter requirements and failure handling. Run `dart pub get`, `dart analyze`, `dart test` from this directory.
+For a durable queue with automatic retry eligibility, provide a `SubmissionQueuePersistence` adapter to `PersistentSubmissionOutbox`. It persists immutable operations and attempt reservations before network I/O, retains verified receipts, supports explicit failed-record replacement and exposes `nextPendingAttemptAt()` for the application scheduler. See [the persistent outbox guide](../../docs/PERSISTENT_OUTBOX.md) and [the storage and transport contract](../../docs/SUBMISSION_SYNC.md) for the detailed adapter requirements and failure handling. Run `dart pub get`, `dart analyze`, `dart test` from this directory.

@@ -73,6 +73,20 @@ abstract interface class SubmissionUploadSession {
   );
 }
 
+/// Optional capability for adapters that persist retry schedules. A durable
+/// adapter reserves an attempt in [SubmissionUploadSession.readPending] before
+/// network I/O. This callback records a completed but unconfirmed attempt and
+/// honors any server retry hint. The reservation survives interrupted calls.
+abstract interface class RetryAwareSubmissionUploadSession
+    implements SubmissionUploadSession {
+  Future<void> recordAttemptFailure(
+    SubmissionBatch batch, {
+    required SubmissionSyncStatus status,
+    UploadFailureKind? transportFailure,
+    Duration? retryAfter,
+  });
+}
+
 /// A transport bound to credentials for one synchronization context.
 abstract interface class SubmissionUploadTransport {
   SyncScope get scope;
@@ -202,6 +216,30 @@ final class SubmissionSyncCoordinator {
       scope == _transport.scope &&
       scope == session.scope;
 
+  Future<SubmissionSyncResult> _unconfirmed(
+    SubmissionUploadSession session,
+    SubmissionBatch batch,
+    SubmissionSyncStatus status, {
+    UploadFailureKind? transportFailure,
+    Duration? retryAfter,
+  }) async {
+    final attemptedCount = batch.submissions.length;
+    if (!_scopeMatches(session)) {
+      return SubmissionSyncResult._(SubmissionSyncStatus.scopeChanged,
+          attemptedCount: attemptedCount);
+    }
+    if (session is RetryAwareSubmissionUploadSession) {
+      await session.recordAttemptFailure(batch,
+          status: status,
+          transportFailure: transportFailure,
+          retryAfter: retryAfter);
+    }
+    return SubmissionSyncResult._(status,
+        attemptedCount: attemptedCount,
+        transportFailure: transportFailure,
+        retryAfter: retryAfter);
+  }
+
   Future<SubmissionSyncResult> _run() async {
     var attemptedCount = 0;
     try {
@@ -231,20 +269,19 @@ final class SubmissionSyncCoordinator {
           final reply = await _transport.upload(batch, timeout: requestTimeout);
           verified = reply.reconcile(batch);
         } on FormatException {
-          return SubmissionSyncResult._(SubmissionSyncStatus.invalidResponse,
-              attemptedCount: attemptedCount);
+          return await _unconfirmed(
+              session, batch, SubmissionSyncStatus.invalidResponse);
         } on UploadTransportException catch (error) {
-          return SubmissionSyncResult._(SubmissionSyncStatus.transportFailed,
-              attemptedCount: attemptedCount,
-              transportFailure: error.kind,
-              retryAfter: error.retryAfter);
+          return await _unconfirmed(
+              session, batch, SubmissionSyncStatus.transportFailed,
+              transportFailure: error.kind, retryAfter: error.retryAfter);
         } on TimeoutException {
-          return SubmissionSyncResult._(SubmissionSyncStatus.transportFailed,
-              attemptedCount: attemptedCount,
+          return await _unconfirmed(
+              session, batch, SubmissionSyncStatus.transportFailed,
               transportFailure: UploadFailureKind.timeout);
         } catch (_) {
-          return SubmissionSyncResult._(SubmissionSyncStatus.transportFailed,
-              attemptedCount: attemptedCount,
+          return await _unconfirmed(
+              session, batch, SubmissionSyncStatus.transportFailed,
               transportFailure: UploadFailureKind.unknown);
         }
         if (!_scopeMatches(session)) {

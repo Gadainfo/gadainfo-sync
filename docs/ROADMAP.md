@@ -34,17 +34,21 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 ## Phase 2 — Reliable Dart engine
 
 - [x] Define scoped submission storage and transport interfaces with explicit atomic receipt transactions and an exclusive upload-session contract. See `docs/SUBMISSION_SYNC.md`.
-- [ ] Create and persist client record IDs and per-revision operation IDs before any network request.
-- [ ] Store draft and queued revisions separately, with immutable queued payloads and verified server receipt state.
+- [x] Persist immutable caller-provided client record and operation IDs before upload and reject changed payloads under the same ID. The persistent outbox tests verify idempotent enqueue and reopening from disk.
+- [ ] Create SDK-generated client/operation IDs at draft creation and deliberate resubmission.
+- [x] Persist queued revisions, current/history identity and verified receipt state through the core storage contract. Preserve failed operations and accepted revision history.
+- [ ] Implement durable draft creation and editing separately from queued operation snapshots.
 - [x] Implement a bounded upload pass with explicit transport deadline and throttling/retry hints. The coordinator exposes a confirmed transaction outcome and handles missing, rejected and invalid responses.
-- [ ] Implement persistent retry scheduling with exponential backoff/jitter, enforce deadlines and cancellation in real HTTP adapters, and provide explicit failed-record recovery.
+- [x] Persist retry eligibility and attempt reservations before network I/O, with capped exponential backoff, jitter, server retry hints and explicit failed-record replacement. See `docs/PERSISTENT_OUTBOX.md`. All 52 Dart tests and independent protocol/schema checks passed locally, including 14 outbox tests.
+- [ ] Enforce deadlines and cancellation in real HTTP adapters and invoke the coordinator from Flutter lifecycle/connectivity scheduling.
 - [x] Handle partial batch acceptance, lost replies, malformed or mismatched acknowledgments and repeated passes. Tests simulate a restarted coordinator using retained outbox state and a lost local commit confirmation. Missing acknowledgement keeps the record pending.
-- [ ] Exercise recovery from actual process termination using durable platform storage, including the exclusive session and receipt transaction.
+- [x] Exercise real temporary disk-backed queue serialization and process-equivalent reopen tests with a reference test adapter.
+- [ ] Exercise recovery from actual process termination using encrypted durable platform storage, including crash-recoverable exclusive session ownership and receipt transactions.
 - [ ] Download form definitions incrementally and cache historical versions while any draft or pending submission needs them. Handle deleted/archived definitions, access revocation and version incompatibility.
 - [ ] Validate submitted JSON with the pinned response schema and support offline-resolvable schemas. Avoid arbitrary network fetches of schema references. Validate again server-side. Support optional presentation metadata without coupling the SDK to a field renderer.
 - [ ] Support versioned reference datasets with stable IDs, bounded downloads, revision retention and removal notices. Support offline search and validation against cached versions.
 - [ ] Expose stream-based sync state, pending counts, per-item failure details, last success and diagnostics with value-free logs.
-- [x] Add deterministic test transport/outbox adapters and verify coalescing within one coordinator and exclusive sessions across multiple coordinators sharing a store. Static analysis and all 38 Dart tests passed locally, including 19 coordinator tests.
+- [x] Add deterministic test transport/outbox adapters and verify coalescing within one coordinator and exclusive sessions across multiple coordinators sharing a store. Static analysis and all 38 Dart tests passed, including 19 coordinator tests. [Coordinator PR #5](https://github.com/Gadainfo/gadainfo-sync/pull/5) merged after both CI checks passed.
 - [ ] Run reusable conformance and fault-injection tests against durable storage and real transport adapters.
 
 ## Phase 3 — Server commands and review lifecycle
