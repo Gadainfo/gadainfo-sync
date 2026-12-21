@@ -1,6 +1,6 @@
 # gada_sync_core
 
-Pure Dart protocol models, durable queue behavior over a transactional persistence adapter, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Production encrypted platform storage, concrete HTTP transports, command execution and full cross-platform schema conformance are upcoming work.
+Pure Dart protocol models, durable queue behavior over a transactional persistence adapter, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Production encrypted platform storage, concrete HTTP transports, cross-device command lifecycle and full cross-platform schema conformance are upcoming work.
 
 ```dart
 import 'package:gada_sync_core/gada_sync_core.dart';
@@ -83,3 +83,12 @@ final activitySubscription = coordinator.watchActivity().listen((activity) {
 ```
 
 The queue snapshot reports scoped committed state, including blocked records, retries and the last verified acceptance time. Use `listOperationStatuses` for paginated failure details and the `toDiagnostics()` projections for value-free telemetry. Cancel subscriptions and close the coordinator when its scoped context is retired. See [synchronization status and diagnostics](../../docs/SYNC_STATUS.md).
+
+## Apply server commands
+
+```dart
+final commands = ServerCommandCoordinator(outbox: outbox, transport: commandTransport);
+final result = await commands.syncOnce();
+```
+
+The scoped coordinator durably applies returned drafts and acknowledged local deletion, and resends command receipts until their exact outcomes are confirmed. Returned drafts retain their review metadata. Form-level purge after acknowledgement removes JSON payloads within the receipt transaction and preserves operation identity. See [server commands and local response retention](../../docs/SERVER_COMMANDS.md).

@@ -85,6 +85,7 @@ final class QueuedOperationStatus {
   final String formId;
   final int formVersion;
   final bool isCurrent;
+  final bool payloadPurged;
   final QueuedSubmissionState state;
   final int attempts;
   final DateTime enqueuedAt;
@@ -100,6 +101,7 @@ final class QueuedOperationStatus {
       required this.formId,
       required this.formVersion,
       required this.isCurrent,
+      required this.payloadPurged,
       required this.state,
       required this.attempts,
       required this.enqueuedAt,

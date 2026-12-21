@@ -31,7 +31,7 @@ A call to `syncOnce()` performs one pass. Multiple simultaneous calls on the sam
 | Status | Meaning and recovery |
 | --- | --- |
 | `idle` | No upload-ready operations. |
-| `completed` | The receipt transaction was confirmed. Only the accepted set is eligible for acknowledgement-based retention or other later actions. Inspect rejected and missing operations separately. |
+| `completed` | The receipt transaction was confirmed. The accepted set is eligible for acknowledgement-based retention, which is applied in the same receipt transaction when required by the pinned form policy. Inspect rejected and missing operations separately. |
 | `invalidResponse` | The reply could not be validated/correlated. No receipt application occurred. Keep queued operations for recovery. |
 | `transportFailed` | The request failed or its response was lost. Preserve the queue and consider the transport failure and retry-after hint. |
 | `storageFailed` | Local state could not be confirmed. Re-read the store before deciding which operations to retry. |

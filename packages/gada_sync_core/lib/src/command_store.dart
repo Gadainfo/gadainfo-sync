@@ -1,0 +1,92 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
+import 'protocol.dart';
+
+// Local, deterministic content identity. The full command may contain an
+// authorized correction snapshot, which must not survive as duplicate data
+// in the command ledger after application.
+Object? _sortedJson(Object? value) {
+  if (value is Map<String, Object?>) {
+    final keys = value.keys.toList()..sort();
+    return {for (final key in keys) key: _sortedJson(value[key])};
+  }
+  if (value is List<Object?>) return value.map(_sortedJson).toList();
+  if (value is double && value.abs() <= 9007199254740991 && value % 1 == 0) {
+    return value.toInt();
+  }
+  return value;
+}
+
+String commandDigest(ServerCommand command) => sha256
+    .convert(utf8.encode(jsonEncode(_sortedJson(command.toJson()))))
+    .toString();
+
+/// Durable command outcome and receipt delivery state. Stores only the content
+/// digest, result and timestamp, without duplicating a correction's answers.
+final class CommandLedgerEntry {
+  final String digest;
+  final CommandReceipt receipt;
+  final bool pendingAcknowledgement;
+  final DateTime updatedAt;
+
+  CommandLedgerEntry(
+      {required this.digest,
+      required this.receipt,
+      required this.pendingAcknowledgement,
+      required this.updatedAt}) {
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(digest) || !updatedAt.isUtc) {
+      throw const FormatException('Invalid stored command identity');
+    }
+  }
+
+  String get commandId => receipt.commandId;
+
+  factory CommandLedgerEntry.fromJson(JsonObject json) {
+    const fields = {
+      'formatVersion',
+      'digest',
+      'receipt',
+      'pendingAcknowledgement',
+      'updatedAt'
+    };
+    final digest = json['digest'];
+    final pending = json['pendingAcknowledgement'];
+    final timestamp = json['updatedAt'];
+    final date = timestamp is String ? DateTime.tryParse(timestamp) : null;
+    if (json['formatVersion'] != 1 ||
+        json.length != fields.length ||
+        !json.keys.toSet().containsAll(fields) ||
+        digest is! String ||
+        pending is! bool ||
+        date == null ||
+        !date.isUtc ||
+        date.toIso8601String() != timestamp) {
+      throw const FormatException('Invalid stored command outcome');
+    }
+    return CommandLedgerEntry(
+        digest: digest,
+        receipt: CommandReceipt.fromJson(json['receipt']),
+        pendingAcknowledgement: pending,
+        updatedAt: date);
+  }
+
+  JsonObject toJson() => {
+        'formatVersion': 1,
+        'digest': digest,
+        'receipt': receipt.toJson(),
+        'pendingAcknowledgement': pendingAcknowledgement,
+        'updatedAt': updatedAt.toIso8601String()
+      };
+}
+
+/// Command outcomes and their acknowledgements share the same durable scoped
+/// transaction as draft promotion and submission payload removal.
+abstract interface class CommandTransaction {
+  Future<CommandLedgerEntry?> findCommand(String commandId);
+  Future<void> putCommand(CommandLedgerEntry entry);
+
+  /// Pending receipts in deterministic command-ID order, at most [limit].
+  Future<List<CommandLedgerEntry>> readPendingCommandReceipts(int limit);
+}

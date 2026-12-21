@@ -7,8 +7,12 @@ import 'form_validation.dart';
 import 'dataset_store.dart';
 import 'submission_sync.dart';
 import 'queue_status.dart';
+import 'command_store.dart';
 
 export 'queue_status.dart';
+export 'command_store.dart' show CommandLedgerEntry, CommandTransaction;
+
+part 'command_sync.dart';
 
 /// Bounded exponential backoff. Jitter spreads concurrent devices' requests.
 /// A server retry hint may exceed the local maximum delay.
@@ -53,7 +57,8 @@ final class SubmissionRetryPolicy {
 /// Serializable local state for one immutable submission operation. Historical
 /// entries retain their receipts when a correction or replacement is queued.
 final class QueuedSubmission {
-  final SubmissionUpload upload;
+  final SubmissionUpload _storedUpload;
+  final bool payloadPurged;
   final DateTime enqueuedAt;
   final QueuedSubmissionState state;
   final bool isCurrent;
@@ -64,7 +69,8 @@ final class QueuedSubmission {
   final UploadFailureKind? transportFailure;
 
   QueuedSubmission._(
-      {required this.upload,
+      {required SubmissionUpload upload,
+      this.payloadPurged = false,
       required this.enqueuedAt,
       required this.state,
       required this.isCurrent,
@@ -72,7 +78,21 @@ final class QueuedSubmission {
       this.nextAttemptAt,
       this.receipt,
       this.lastOutcome,
-      this.transportFailure});
+      this.transportFailure})
+      : _storedUpload = upload;
+
+  /// Retained payload, if local retention has not removed it. The original
+  /// operation identity and verified receipt remain available after purge.
+  SubmissionUpload? get retainedUpload => payloadPurged ? null : _storedUpload;
+  SubmissionUpload get upload =>
+      retainedUpload ??
+      (throw StateError('Accepted submission payload was purged'));
+  String get operationId => _storedUpload.operationId;
+  String get clientId => _storedUpload.clientId;
+  String get formId => _storedUpload.formId;
+  int get formVersion => _storedUpload.formVersion;
+  String get collectedAt => _storedUpload.collectedAt;
+  Correction? get correction => _storedUpload.correction;
 
   factory QueuedSubmission.pending(SubmissionUpload upload, DateTime now) =>
       QueuedSubmission._(
@@ -87,9 +107,10 @@ final class QueuedSubmission {
   /// Reject unsupported or inconsistent persisted state rather than requeueing
   /// a record that may already have been accepted.
   factory QueuedSubmission.fromJson(JsonObject json) {
-    const fields = {
+    final purged = json['formatVersion'] == 2;
+    final fields = {
       'formatVersion',
-      'upload',
+      purged ? 'identity' : 'upload',
       'enqueuedAt',
       'state',
       'isCurrent',
@@ -99,12 +120,18 @@ final class QueuedSubmission {
       'lastOutcome',
       'transportFailure'
     };
-    if (json['formatVersion'] != 1 ||
+    if ((!purged && json['formatVersion'] != 1) ||
         json.length != fields.length ||
         !json.keys.toSet().containsAll(fields)) {
       throw const FormatException('Unsupported queue format');
     }
-    final upload = SubmissionUpload.fromJson(json['upload']);
+    final identity = json['identity'];
+    if (purged && (identity is! JsonObject || identity.containsKey('data'))) {
+      throw const FormatException('Invalid purged operation identity');
+    }
+    final upload = SubmissionUpload.fromJson(purged
+        ? {...identity as JsonObject, 'data': <String, Object?>{}}
+        : json['upload']);
     final state = _enumValue(QueuedSubmissionState.values, json['state']);
     final attempts = json['attempts'];
     final current = json['isCurrent'];
@@ -124,6 +151,7 @@ final class QueuedSubmission {
         current is! bool ||
         (state == QueuedSubmissionState.pending) != (next != null) ||
         (!current && state == QueuedSubmissionState.pending) ||
+        (purged && state != QueuedSubmissionState.accepted) ||
         (outcome == QueueAttemptOutcome.transportFailed) != (failure != null)) {
       throw const FormatException('Invalid queue state');
     }
@@ -155,6 +183,7 @@ final class QueuedSubmission {
     }
     return QueuedSubmission._(
         upload: upload,
+        payloadPurged: purged,
         enqueuedAt: _date(json['enqueuedAt']),
         state: state,
         isCurrent: current,
@@ -185,8 +214,12 @@ final class QueuedSubmission {
       !nextAttemptAt!.isAfter(now);
 
   JsonObject toJson() => {
-        'formatVersion': 1,
-        'upload': upload.toJson(),
+        'formatVersion': payloadPurged ? 2 : 1,
+        if (payloadPurged)
+          'identity': (Map<String, Object?>.of(_storedUpload.toJson())
+            ..remove('data'))
+        else
+          'upload': upload.toJson(),
         'enqueuedAt': enqueuedAt.toIso8601String(),
         'state': state.name,
         'isCurrent': isCurrent,
@@ -198,12 +231,29 @@ final class QueuedSubmission {
       };
 
   QueuedSubmission _historical() => QueuedSubmission._(
-      upload: upload,
+      upload: _storedUpload,
+      payloadPurged: payloadPurged,
       enqueuedAt: enqueuedAt,
       state: state,
       isCurrent: false,
       attempts: attempts,
       receipt: receipt);
+
+  QueuedSubmission _purged() {
+    if (state != QueuedSubmissionState.accepted || receipt == null) {
+      throw StateError('Only a verified accepted revision can be purged');
+    }
+    if (payloadPurged) return this;
+    return QueuedSubmission._(
+        upload: SubmissionUpload.fromJson(
+            {..._storedUpload.toJson(), 'data': <String, Object?>{}}),
+        payloadPurged: true,
+        enqueuedAt: enqueuedAt,
+        state: state,
+        isCurrent: isCurrent,
+        attempts: attempts,
+        receipt: receipt);
+  }
 
   QueuedSubmission _reserve(DateTime next) => QueuedSubmission._(
       upload: upload,
@@ -248,9 +298,11 @@ final class SubmissionDraft {
   final int editVersion;
   final DateTime updatedAt;
   final String? replacesOperationId;
+  final CorrectionReview? review;
 
   SubmissionDraft._(this._candidate, this.editVersion, this.updatedAt,
-      this.replacesOperationId);
+      this.replacesOperationId,
+      [this.review]);
 
   String get operationId => _candidate.operationId;
   String get clientId => _candidate.clientId;
@@ -261,16 +313,18 @@ final class SubmissionDraft {
   Correction? get correction => _candidate.correction;
 
   factory SubmissionDraft.fromJson(JsonObject json) {
-    const fields = {
+    final format = json['formatVersion'];
+    final fields = {
       'formatVersion',
       'candidate',
       'editVersion',
       'updatedAt',
-      'replacesOperationId'
+      'replacesOperationId',
+      if (format == 2) 'review'
     };
     final version = json['editVersion'];
     final replacement = json['replacesOperationId'];
-    if (json['formatVersion'] != 1 ||
+    if ((format != 1 && format != 2) ||
         json.length != fields.length ||
         !json.keys.toSet().containsAll(fields) ||
         version is! int ||
@@ -291,16 +345,28 @@ final class SubmissionDraft {
         throw const FormatException('Draft cannot replace its own operation');
       }
     }
-    return SubmissionDraft._(candidate, version,
-        QueuedSubmission._date(json['updatedAt']), replacement as String?);
+    final review = json['review'] == null
+        ? null
+        : CorrectionReview.fromJson(json['review']);
+    if (review != null && candidate.correction == null) {
+      throw const FormatException(
+          'Correction review requires a correction identity');
+    }
+    return SubmissionDraft._(
+        candidate,
+        version,
+        QueuedSubmission._date(json['updatedAt']),
+        replacement as String?,
+        review);
   }
 
   JsonObject toJson() => {
-        'formatVersion': 1,
+        'formatVersion': 2,
         'candidate': _candidate.toJson(),
         'editVersion': editVersion,
         'updatedAt': updatedAt.toIso8601String(),
         'replacesOperationId': replacesOperationId,
+        'review': review?.toJson(),
       };
 }
 
@@ -319,7 +385,7 @@ String _secureUuid() {
 /// Implementations must provide atomic commit/rollback. Returned records cannot
 /// be mutated. Queries must respect current records, status and due times.
 abstract interface class SubmissionQueueTransaction
-    implements DatasetTransaction {
+    implements DatasetTransaction, CommandTransaction {
   // Form definitions and cursor share the same scope and transaction as drafts
   // and the queue. Implementations retain immutable historical versions.
   Future<String?> readFormCursor();
@@ -551,7 +617,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
 
   Future<SubmissionDraft> _createDraft(
       SubmissionQueueTransaction tx, SubmissionUpload candidate,
-      {String? replacesOperationId}) async {
+      {String? replacesOperationId, CorrectionReview? review}) async {
     final definition =
         await _requireForm(tx, candidate.formId, candidate.formVersion);
     FormResponseValidator(definition);
@@ -560,7 +626,8 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
         await tx.findOperation(candidate.operationId) != null) {
       throw StateError('Generated operation ID already exists');
     }
-    final draft = SubmissionDraft._(candidate, 1, _now(), replacesOperationId);
+    final draft =
+        SubmissionDraft._(candidate, 1, _now(), replacesOperationId, review);
     await tx.putDraft(draft);
     return draft;
   }
@@ -601,7 +668,8 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
             }),
             stored.editVersion + 1,
             _now(),
-            stored.replacesOperationId);
+            stored.replacesOperationId,
+            stored.review);
         await tx.putDraft(edited);
         return edited;
       });
@@ -655,7 +723,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     if (current != null) {
       if (current.state != QueuedSubmissionState.accepted ||
           upload.correction == null ||
-          upload.formId != current.upload.formId ||
+          upload.formId != current.formId ||
           current.receipt?.revision != upload.correction!.baseRevision) {
         throw StateError(
             'Resolve the current record before queueing another operation');
@@ -680,10 +748,10 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     final existing = await tx.findOperation(replacement.operationId);
     if (previous == null ||
         previous.state != QueuedSubmissionState.failed ||
-        previous.upload.clientId != replacement.clientId ||
-        previous.upload.formId != replacement.formId ||
-        !sameJson(previous.upload.correction?.toJson(),
-            replacement.correction?.toJson())) {
+        previous.clientId != replacement.clientId ||
+        previous.formId != replacement.formId ||
+        !sameJson(
+            previous.correction?.toJson(), replacement.correction?.toJson())) {
       throw StateError('Replacement must match the failed record');
     }
     if (existing != null) {
@@ -703,6 +771,11 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     await tx.put(entry);
     return entry;
   }
+
+  /// Confirm the last durable outcome for a known server command.
+  Future<CommandReceipt?> findCommandReceipt(String commandId) =>
+      _readStatusTransaction(
+          (tx) async => (await tx.findCommand(commandId))?.receipt);
 
   Future<QueuedSubmission?> findOperation(String operationId) =>
       _transaction(_store, (tx) => tx.findOperation(operationId));
@@ -820,10 +893,9 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
   Future<QueuedOperationStatus> _operationStatus(
       SubmissionQueueTransaction tx, QueuedSubmission entry) async {
     QueueBlockReason? blockedBy;
-    final upload = entry.upload;
     if (entry.state == QueuedSubmissionState.pending) {
       final definition =
-          await _availableDefinition(tx, upload.formId, upload.formVersion);
+          await _availableDefinition(tx, entry.formId, entry.formVersion);
       if (definition == null) {
         blockedBy = QueueBlockReason.formUnavailable;
       } else {
@@ -835,11 +907,12 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       }
     }
     return QueuedOperationStatus(
-        operationId: upload.operationId,
-        clientId: upload.clientId,
-        formId: upload.formId,
-        formVersion: upload.formVersion,
+        operationId: entry.operationId,
+        clientId: entry.clientId,
+        formId: entry.formId,
+        formVersion: entry.formVersion,
         isCurrent: entry.isCurrent,
+        payloadPurged: entry.payloadPurged,
         state: entry.state,
         attempts: entry.attempts,
         enqueuedAt: entry.enqueuedAt,
@@ -931,8 +1004,8 @@ final class _PersistentUploadSession
       }
       final result = <QueuedSubmission>[];
       for (final entry in entries) {
-        final definition = await _outbox._requireForm(
-            tx, entry.upload.formId, entry.upload.formVersion);
+        final definition =
+            await _outbox._requireForm(tx, entry.formId, entry.formVersion);
         await requireFormDatasets(tx, definition);
         final attempt = entry._reserve(
             now.add(_outbox.retryPolicy.delayForAttempt(entry.attempts + 1)));
@@ -943,7 +1016,7 @@ final class _PersistentUploadSession
       return result;
     });
     _reservedAttempts = {
-      for (final entry in reserved) entry.upload.operationId: entry.attempts
+      for (final entry in reserved) entry.operationId: entry.attempts
     };
     return List.unmodifiable(reserved.map((entry) => entry.upload));
   }
@@ -1009,15 +1082,23 @@ final class _PersistentUploadSession
       final entries = await _verifyReservation(tx, batch);
       final now = _outbox._now();
       for (final entry in entries) {
-        final result = verified.accepted[entry.upload.operationId] ??
-            verified.rejected[entry.upload.operationId];
+        final result = verified.accepted[entry.operationId] ??
+            verified.rejected[entry.operationId];
         if (result == null) {
           await tx.put(entry._defer(_retryAt(entry, now),
               outcome: QueueAttemptOutcome.missingReceipt));
         } else if (result.error?.retryable == true) {
           await tx.put(entry._defer(_retryAt(entry, now), rejected: result));
         } else {
-          await tx.put(entry._finish(result));
+          var finished = entry._finish(result);
+          if (finished.state == QueuedSubmissionState.accepted) {
+            final definition =
+                await tx.findFormDefinition(entry.formId, entry.formVersion);
+            if (definition?.purgeAfterAcknowledgement == true) {
+              finished = finished._purged();
+            }
+          }
+          await tx.put(finished);
         }
       }
       if (verified.accepted.isNotEmpty) await tx.writeLastAcceptedAt(now);

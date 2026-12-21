@@ -114,6 +114,7 @@ final class DiskTestStore implements SubmissionQueuePersistence {
         final datasetAvailability = <String, DatasetAvailability>{};
         String? datasetCursor;
         DateTime? lastAcceptedAt;
+        final commands = <String, CommandLedgerEntry>{};
 
         if (await file.exists()) {
           final json = jsonDecode(await file.readAsString()) as JsonObject;
@@ -122,7 +123,7 @@ final class DiskTestStore implements SubmissionQueuePersistence {
           }
           for (final raw in json['entries'] as List<Object?>) {
             final entry = QueuedSubmission.fromJson(raw as JsonObject);
-            data[entry.upload.operationId] = entry;
+            data[entry.operationId] = entry;
           }
           for (final raw in (json['drafts'] ?? []) as List<Object?>) {
             final draft = SubmissionDraft.fromJson(raw as JsonObject);
@@ -169,6 +170,13 @@ final class DiskTestStore implements SubmissionQueuePersistence {
                 DatasetAvailability.values.byName(entry.value as String);
           }
           datasetCursor = json['datasetCursor'] as String?;
+          for (final raw in (json['commands'] ?? []) as List<Object?>) {
+            final entry = CommandLedgerEntry.fromJson(raw as JsonObject);
+            if (commands.containsKey(entry.commandId)) {
+              throw StateError('Duplicate command');
+            }
+            commands[entry.commandId] = entry;
+          }
           final acceptedAt = json['lastAcceptedAt'] as String?;
           lastAcceptedAt =
               acceptedAt == null ? null : DateTime.parse(acceptedAt);
@@ -183,7 +191,8 @@ final class DiskTestStore implements SubmissionQueuePersistence {
             datasetItems,
             datasetAvailability,
             datasetCursor,
-            lastAcceptedAt);
+            lastAcceptedAt,
+            commands);
         final result = await action(tx);
         if (tx.dirty) {
           final temp = File('${file.path}.tmp');
@@ -208,7 +217,9 @@ final class DiskTestStore implements SubmissionQueuePersistence {
                 'datasetAvailability': datasetAvailability
                     .map((id, value) => MapEntry(id, value.name)),
                 'datasetCursor': tx.datasetCursor,
-                'lastAcceptedAt': tx.lastAcceptedAt?.toIso8601String()
+                'lastAcceptedAt': tx.lastAcceptedAt?.toIso8601String(),
+                'commands':
+                    commands.values.map((entry) => entry.toJson()).toList()
               }),
               flush: true);
           if (failBeforeCommit) {
@@ -244,6 +255,7 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   final Map<String, DatasetAvailability> datasetAvailability;
   String? datasetCursor;
   DateTime? lastAcceptedAt;
+  final Map<String, CommandLedgerEntry> commands;
   bool dirty = false;
   DiskTransaction(
       this.entries,
@@ -255,7 +267,8 @@ final class DiskTransaction implements SubmissionQueueTransaction {
       this.datasetItems,
       this.datasetAvailability,
       this.datasetCursor,
-      this.lastAcceptedAt);
+      this.lastAcceptedAt,
+      this.commands);
 
   @override
   Future<String?> readDatasetCursor() async => datasetCursor;
@@ -378,8 +391,8 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   }
 
   bool _formEligible(QueuedSubmission entry) {
-    final status = availability[entry.upload.formId];
-    final form = forms[(entry.upload.formId, entry.upload.formVersion)];
+    final status = availability[entry.formId];
+    final form = forms[(entry.formId, entry.formVersion)];
     return (status == FormAvailability.available ||
             status == FormAvailability.archived) &&
         form != null &&
@@ -389,6 +402,25 @@ final class DiskTransaction implements SubmissionQueueTransaction {
                   availability == DatasetAvailability.archived) &&
               datasets[(binding.datasetId, binding.version)]?.complete == true;
         });
+  }
+
+  @override
+  Future<CommandLedgerEntry?> findCommand(String commandId) async =>
+      commands[commandId];
+
+  @override
+  Future<void> putCommand(CommandLedgerEntry entry) async {
+    commands[entry.commandId] = entry;
+    dirty = true;
+  }
+
+  @override
+  Future<List<CommandLedgerEntry>> readPendingCommandReceipts(int limit) async {
+    final pending = commands.values
+        .where((entry) => entry.pendingAcknowledgement)
+        .toList()
+      ..sort((a, b) => a.commandId.compareTo(b.commandId));
+    return pending.take(limit).toList();
   }
 
   @override
@@ -452,9 +484,9 @@ final class DiskTransaction implements SubmissionQueueTransaction {
             entry.isCurrent &&
             (state == null || entry.state == state) &&
             (afterOperationId == null ||
-                entry.upload.operationId.compareTo(afterOperationId) > 0))
+                entry.operationId.compareTo(afterOperationId) > 0))
         .toList()
-      ..sort((a, b) => a.upload.operationId.compareTo(b.upload.operationId));
+      ..sort((a, b) => a.operationId.compareTo(b.operationId));
     return result.take(limit).toList();
   }
 
@@ -507,7 +539,7 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   @override
   Future<QueuedSubmission?> findCurrent(String clientId) async {
     final current = entries.values
-        .where((entry) => entry.isCurrent && entry.upload.clientId == clientId)
+        .where((entry) => entry.isCurrent && entry.clientId == clientId)
         .toList();
     if (current.length > 1) throw StateError('Duplicate current operation');
     return current.isEmpty ? null : current.single;
@@ -522,9 +554,7 @@ final class DiskTransaction implements SubmissionQueueTransaction {
       final due = a.nextAttemptAt!.compareTo(b.nextAttemptAt!);
       if (due != 0) return due;
       final time = a.enqueuedAt.compareTo(b.enqueuedAt);
-      return time != 0
-          ? time
-          : a.upload.operationId.compareTo(b.upload.operationId);
+      return time != 0 ? time : a.operationId.compareTo(b.operationId);
     });
     return ready.take(limit).toList();
   }
@@ -545,13 +575,12 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   @override
   Future<void> put(QueuedSubmission entry) async {
     if (entry.isCurrent) {
-      final current = await findCurrent(entry.upload.clientId);
-      if (current != null &&
-          current.upload.operationId != entry.upload.operationId) {
+      final current = await findCurrent(entry.clientId);
+      if (current != null && current.operationId != entry.operationId) {
         throw StateError('A current record already exists');
       }
     }
-    entries[entry.upload.operationId] = entry;
+    entries[entry.operationId] = entry;
     dirty = true;
   }
 }
@@ -573,7 +602,8 @@ final class Transport implements SubmissionUploadTransport {
 FormDefinition demoDefinition(String id,
         {int version = 1,
         JsonObject schema = const {},
-        List<JsonObject> bindings = const []}) =>
+        List<JsonObject> bindings = const [],
+        bool purgeAfterAcknowledgement = false}) =>
     FormDefinition.fromJson({
       'type': 'form_definition',
       'protocolVersion': protocolVersion,
@@ -585,7 +615,7 @@ FormDefinition demoDefinition(String id,
         'type': 'object',
         ...schema
       },
-      'retention': 'retain',
+      'retention': purgeAfterAcknowledgement ? 'purge_after_ack' : 'retain',
       if (bindings.isNotEmpty) 'datasetBindings': bindings,
     });
 
