@@ -1,0 +1,10 @@
+.dart_tool/
+.packages
+build/
+coverage/
+.idea/
+.vscode/
+.DS_Store
+*.iml
+.env
+.env.*
