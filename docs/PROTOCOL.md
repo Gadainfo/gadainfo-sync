@@ -1,0 +1,35 @@
+# Synchronization protocol v1 (draft)
+
+The normative message shapes are in [sync.schema.json](../protocol/v1/sync.schema.json). All messages are JSON objects. UUIDs use canonical lowercase text, and timestamps use the UTC RFC 3339 representation ending in `Z`. Implementations validate schema formats explicitly. Version `1.0` is a draft until the initial protocol PR is reviewed. The backend authenticates a caller and derives its organization, principal, installation identity and authorized forms from that authentication. Identifiers in a message never grant access.
+
+## Traffic
+
+| Message | Direction |
+| --- | --- |
+| `form_definition` | Server to SDK |
+| `submission_batch` | SDK to server |
+| `submission_receipts` | Server to SDK |
+| `command_batch` | Server to SDK |
+| `command_receipts` | SDK to server |
+
+Form definitions carry a stable form ID, immutable positive integer version, JSON Schema 2020-12 response schema and optional UI schema. The UI schema is application-owned JSON and never executed by the SDK. The response schema describes the collected JSON object. Any references needed for offline validation must be available locally. Download/cache, dataset and attachment endpoints are planned follow-on protocol work.
+
+### Submission identity and receipts
+
+A `clientId` identifies a logical record for its entire lifetime. `operationId` is a new UUID for each deliberately queued submission revision. Retrying the same operation sends the same immutable data and identifiers. Clients generate and persist IDs before transmission. Servers must deduplicate operations within the authenticated scope, compare immutable payloads, and return the original accepted receipt for a verified replay. Retrying with a modified payload under the same operation is rejected. Each result identifies both operation and client ID. A batch contains at most 500 operations, with each operation ID and client ID appearing once in that batch.
+
+An accepted or already accepted receipt binds the local operation to a stable server submission ID and accepted revision. A rejected receipt has an actionable code, message and retryable flag. Missing receipts leave records pending. Duplicate, foreign, and malformed receipts invalidate the response before any local write is made. Batch receipts can be out of order. Persist accepted receipts before deleting data, releasing attachments or marking an operation synced.
+
+A new record omits `correction`. A correction upload contains a `commandId` and `baseRevision` received from the server. The revision must match the currently authorized correction request. The server atomically saves a new revision of the same logical record and keeps history. The initial accepted revision is 1, and a successful correction advances its base revision by exactly one. A rejected stale edit stays available locally for authorized recovery.
+
+### Server commands
+
+Commands are durable, authenticated and scoped to an installation/authorized principal. Each has a stable command UUID, target logical and server record IDs, expected server revision and issue timestamp. A `delete_submission` requests local deletion of an acknowledged revision. A `return_to_draft` contains a nonempty reason, optional JSON Pointer field paths and due date. Return-to-draft may also include a snapshot of that one previously accepted record, including the original form version, for recovery after local purge. Server authorization applies to issuing the command and providing the snapshot. No general response dataset is downloaded.
+
+The SDK must atomically persist a command outcome with the associated local state change. Repeated delivery is idempotent, and losing a receipt must not cause deletion or reopen effects to repeat. A mismatched or outdated revision must not overwrite a newer edit. An acknowledged deletion never deletes the authoritative server record. Retention and permission revocation policies require explicit scope and must account for unsent work. Commands use a fixed allowlist. Unknown versions/actions are rejected by this release's protocol validator.
+
+The receipt reports `applied`, `already_applied`, `deferred`, or `rejected` and has a stable command ID. Deferred and rejected outcomes include a machine-readable code and optional user-facing explanation. A command may be deferred when its dependencies are missing or unacknowledged local work needs resolution. A command receipt is distinct from a submission receipt.
+
+### Current implementation status
+
+This initial PR defines the protocol and Dart-side decoding and receipt correlation. A persistent queue, command execution, attachment transfer, pagination, authentication/enrollment and production adapters will be implemented in subsequent PRs. The initial positive and negative fixtures are fictional and language independent. The Python checker also validates example answer payloads against their form schema. Dart currently checks the protocol envelope, identity and receipt invariants. Full runtime response-schema validation is planned in phase 2.

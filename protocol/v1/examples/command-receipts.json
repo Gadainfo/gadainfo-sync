@@ -1,0 +1,15 @@
+{
+  "type": "command_receipts",
+  "protocolVersion": "1.0",
+  "results": [
+    {
+      "commandId": "00000020-1111-4111-8111-000000000020",
+      "status": "applied"
+    },
+    {
+      "commandId": "00000021-1111-4111-8111-000000000021",
+      "status": "deferred",
+      "code": "unconfirmed_revision"
+    }
+  ]
+}

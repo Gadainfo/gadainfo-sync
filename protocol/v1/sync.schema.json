@@ -1,0 +1,505 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GadaInfo Sync v1 message",
+  "description": "Draft public wire format for offline collection, acknowledgement and scoped commands.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/form_definition"
+    },
+    {
+      "$ref": "#/$defs/submission_batch"
+    },
+    {
+      "$ref": "#/$defs/submission_receipts"
+    },
+    {
+      "$ref": "#/$defs/command_batch"
+    },
+    {
+      "$ref": "#/$defs/command_receipts"
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "\\S"
+    },
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$",
+      "maxLength": 256
+    },
+    "explanation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "\\S"
+    },
+    "correction": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/version"
+        }
+      },
+      "required": [
+        "commandId",
+        "baseRevision"
+      ],
+      "additionalProperties": false
+    },
+    "form_definition": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "form_definition"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "formId": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "\\S"
+        },
+        "dataSchema": {
+          "type": "object",
+          "required": [
+            "$schema",
+            "type"
+          ],
+          "properties": {
+            "$schema": {
+              "const": "https://json-schema.org/draft/2020-12/schema"
+            },
+            "type": {
+              "const": "object"
+            }
+          }
+        },
+        "uiSchema": {
+          "type": "object"
+        },
+        "retention": {
+          "enum": [
+            "retain",
+            "purge_after_ack"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "formId",
+        "version",
+        "title",
+        "dataSchema",
+        "retention"
+      ],
+      "additionalProperties": false
+    },
+    "submission": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "clientId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "formId": {
+          "$ref": "#/$defs/id"
+        },
+        "formVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "collectedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "data": {
+          "type": "object"
+        },
+        "correction": {
+          "$ref": "#/$defs/correction"
+        }
+      },
+      "required": [
+        "operationId",
+        "clientId",
+        "formId",
+        "formVersion",
+        "collectedAt",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "submission_batch": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "submission_batch"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "submissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/submission"
+          },
+          "minItems": 1,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "submissions"
+      ],
+      "additionalProperties": false
+    },
+    "submission_error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "\\S"
+        },
+        "message": {
+          "$ref": "#/$defs/explanation"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "additionalProperties": false
+    },
+    "receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operationId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "clientId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "status": {
+              "enum": [
+                "accepted",
+                "already_accepted"
+              ]
+            },
+            "submissionId": {
+              "$ref": "#/$defs/id"
+            },
+            "revision": {
+              "$ref": "#/$defs/version"
+            }
+          },
+          "required": [
+            "operationId",
+            "clientId",
+            "status",
+            "submissionId",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operationId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "clientId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "status": {
+              "const": "rejected"
+            },
+            "error": {
+              "$ref": "#/$defs/submission_error"
+            }
+          },
+          "required": [
+            "operationId",
+            "clientId",
+            "status",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "submission_receipts": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "submission_receipts"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/receipt"
+          },
+          "minItems": 0,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "results"
+      ],
+      "additionalProperties": false
+    },
+    "snapshot": {
+      "type": "object",
+      "properties": {
+        "formId": {
+          "$ref": "#/$defs/id"
+        },
+        "formVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "collectedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "data": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "formId",
+        "formVersion",
+        "collectedAt",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "command": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "clientId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "submissionId": {
+              "$ref": "#/$defs/id"
+            },
+            "expectedRevision": {
+              "$ref": "#/$defs/version"
+            },
+            "issuedAt": {
+              "$ref": "#/$defs/timestamp"
+            },
+            "action": {
+              "const": "delete_submission"
+            }
+          },
+          "required": [
+            "commandId",
+            "clientId",
+            "submissionId",
+            "expectedRevision",
+            "issuedAt",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "clientId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "submissionId": {
+              "$ref": "#/$defs/id"
+            },
+            "expectedRevision": {
+              "$ref": "#/$defs/version"
+            },
+            "issuedAt": {
+              "$ref": "#/$defs/timestamp"
+            },
+            "action": {
+              "const": "return_to_draft"
+            },
+            "reason": {
+              "$ref": "#/$defs/explanation"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "json-pointer"
+              },
+              "minItems": 0,
+              "maxItems": 200
+            },
+            "dueAt": {
+              "$ref": "#/$defs/timestamp"
+            },
+            "snapshot": {
+              "$ref": "#/$defs/snapshot"
+            }
+          },
+          "required": [
+            "commandId",
+            "clientId",
+            "submissionId",
+            "expectedRevision",
+            "issuedAt",
+            "action",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "command_batch": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "command_batch"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/command"
+          },
+          "minItems": 0,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "commands"
+      ],
+      "additionalProperties": false
+    },
+    "command_receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "status": {
+              "enum": [
+                "applied",
+                "already_applied"
+              ]
+            }
+          },
+          "required": [
+            "commandId",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "status": {
+              "enum": [
+                "deferred",
+                "rejected"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "\\S"
+            },
+            "message": {
+              "$ref": "#/$defs/explanation"
+            }
+          },
+          "required": [
+            "commandId",
+            "status",
+            "code"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "command_receipts": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "command_receipts"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/command_receipt"
+          },
+          "minItems": 0,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "results"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
