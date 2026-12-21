@@ -32,16 +32,19 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 ## Phase 2 — Reliable Dart engine
 
-- [ ] Define storage and transport interfaces with explicit atomic transactions and account/device scopes.
+- [x] Define scoped submission storage and transport interfaces with explicit atomic receipt transactions and an exclusive upload-session contract. See `docs/SUBMISSION_SYNC.md`.
 - [ ] Create and persist client record IDs and per-revision operation IDs before any network request.
 - [ ] Store draft and queued revisions separately, with immutable queued payloads and verified server receipt state.
-- [ ] Implement bounded batching, retry with exponential backoff/jitter, request timeouts, server throttling, cancellation and explicit failed-record recovery.
-- [ ] Handle partial batch acceptance, lost replies, malformed or mismatched acknowledgments, repeated synchronization and app restarts. A missing acknowledgement keeps the record pending.
+- [x] Implement a bounded upload pass with explicit transport deadline and throttling/retry hints. The coordinator exposes a confirmed transaction outcome and handles missing, rejected and invalid responses.
+- [ ] Implement persistent retry scheduling with exponential backoff/jitter, enforce deadlines and cancellation in real HTTP adapters, and provide explicit failed-record recovery.
+- [x] Handle partial batch acceptance, lost replies, malformed or mismatched acknowledgments and repeated passes. Tests simulate a restarted coordinator using retained outbox state and a lost local commit confirmation. Missing acknowledgement keeps the record pending.
+- [ ] Exercise recovery from actual process termination using durable platform storage, including the exclusive session and receipt transaction.
 - [ ] Download form definitions incrementally and cache historical versions while any draft or pending submission needs them. Handle deleted/archived definitions, access revocation and version incompatibility.
 - [ ] Validate submitted JSON with the pinned response schema and support offline-resolvable schemas. Avoid arbitrary network fetches of schema references. Validate again server-side. Support optional presentation metadata without coupling the SDK to a field renderer.
 - [ ] Support versioned reference datasets with stable IDs, bounded downloads, revision retention and removal notices. Support offline search and validation against cached versions.
 - [ ] Expose stream-based sync state, pending counts, per-item failure details, last success and diagnostics with value-free logs.
-- [ ] Add a deterministic fake transport and shared conformance suite. Verify two simultaneous sync requests cannot send or mutate the same queue concurrently.
+- [x] Add deterministic test transport/outbox adapters and verify coalescing within one coordinator and exclusive sessions across multiple coordinators sharing a store. Static analysis and all 38 Dart tests passed locally, including 19 coordinator tests.
+- [ ] Run reusable conformance and fault-injection tests against durable storage and real transport adapters.
 
 ## Phase 3 — Server commands and review lifecycle
 
