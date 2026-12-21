@@ -1,0 +1,13 @@
+{
+  "type": "form_changes",
+  "protocolVersion": "1.0",
+  "fromCursor": null,
+  "nextCursor": "demo-cursor-1",
+  "hasMore": false,
+  "changes": [
+    {
+      "formId": "demo-form",
+      "availability": "available"
+    }
+  ]
+}

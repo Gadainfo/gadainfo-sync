@@ -1,6 +1,6 @@
 # gada_sync_core
 
-Pure Dart protocol models, durable queue behavior over a transactional persistence adapter, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Production encrypted platform storage, concrete HTTP transports, full response-schema validation and command execution are upcoming work.
+Pure Dart protocol models, durable queue behavior over a transactional persistence adapter, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Production encrypted platform storage, concrete HTTP transports, command execution and full cross-platform schema conformance are upcoming work.
 
 ```dart
 import 'package:gada_sync_core/gada_sync_core.dart';
@@ -12,9 +12,22 @@ final result = receipts.reconcile(batch);
 // Keep result.unacknowledgedOperationIds queued.
 ```
 
+## Download forms and collect offline
+
+Supply a scoped `FormDefinitionTransport` and the same persistence adapter used for drafts and uploads. The SDK commits one ordered page of form changes and its cursor atomically. It retains pinned historical schemas and validates new upload operations offline.
+
+```dart
+final catalog = OfflineFormCatalog(persistence: persistence);
+await catalog.syncOnce(definitionTransport);
+final forms = await catalog.listAvailable();
+```
+
+See [the offline form catalog](../../docs/FORM_CATALOG.md) for incremental downloads, availability, JSON Schema validation, and adapter requirements.
+
 ## Collect and save drafts offline
 
 ```dart
+// The catalog has already cached version 1 of demo-attendance.
 final outbox = PersistentSubmissionOutbox(persistence: persistence);
 var draft = await outbox.createDraft(formId: 'demo-attendance', formVersion: 1);
 draft = await outbox.saveDraft(draft, {'attendance': 'present'});

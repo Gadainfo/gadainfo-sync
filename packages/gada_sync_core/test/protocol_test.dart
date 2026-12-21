@@ -22,6 +22,8 @@ void main() {
       final json = jsonDecode(file.readAsStringSync()) as JsonObject;
       expect(() {
         switch (json['type']) {
+          case 'form_changes':
+            FormChangePage.fromJson(json);
           case 'form_definition':
             FormDefinition.fromJson(json);
           case 'submission_batch':
@@ -53,6 +55,34 @@ void main() {
       (json['dataSchema'] as JsonObject)[r'$schema'] = 'unknown';
       expect(() => FormDefinition.fromJson(json), throwsFormatException);
     });
+  });
+
+  test(
+      'form feed round-trips and rejects unrelated identity and stagnant cursors',
+      () {
+    final json = fixture('form-changes');
+    final page = FormChangePage.fromJson(json);
+    expect(page.toJson(), json);
+    expect(page.changes.last.availability, FormAvailability.revoked);
+    json['fromCursor'] = page.nextCursor;
+    expect(() => FormChangePage.fromJson(json), throwsFormatException);
+    json['fromCursor'] = null;
+    firstEntry(json, 'changes')['formId'] = 'another-form';
+    expect(() => FormChangePage.fromJson(json), throwsFormatException);
+  });
+
+  test('Dart validator agrees with shared fictional response fixtures', () {
+    final validator = FormResponseValidator(
+        FormDefinition.fromJson(fixture('form-definition')));
+    for (final name in ['submission-batch', 'correction-batch']) {
+      for (final submission
+          in SubmissionBatch.fromJson(fixture(name)).submissions) {
+        expect(validator.validate(submission.data), isEmpty);
+      }
+    }
+    expect(
+        validator.validate({'employeeId': 'DEMO-001', 'attendance': 'unknown'}),
+        isNotEmpty);
   });
 
   group('submission operations', () {

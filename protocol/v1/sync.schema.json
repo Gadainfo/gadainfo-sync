@@ -17,6 +17,9 @@
     },
     {
       "$ref": "#/$defs/command_receipts"
+    },
+    {
+      "$ref": "#/$defs/form_changes"
     }
   ],
   "$defs": {
@@ -498,6 +501,98 @@
         "type",
         "protocolVersion",
         "results"
+      ],
+      "additionalProperties": false
+    },
+    "cursor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "\\S"
+    },
+    "form_change": {
+      "type": "object",
+      "properties": {
+        "formId": {
+          "$ref": "#/$defs/id"
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "archived",
+            "deleted",
+            "revoked"
+          ]
+        },
+        "definition": {
+          "$ref": "#/$defs/form_definition"
+        }
+      },
+      "required": [
+        "formId",
+        "availability"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "availability": {
+            "const": "available"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "definition"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "definition"
+          ]
+        }
+      }
+    },
+    "form_changes": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "form_changes"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "fromCursor": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/cursor"
+            }
+          ]
+        },
+        "nextCursor": {
+          "$ref": "#/$defs/cursor"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/form_change"
+          },
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "fromCursor",
+        "nextCursor",
+        "hasMore",
+        "changes"
       ],
       "additionalProperties": false
     }
