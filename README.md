@@ -1,6 +1,6 @@
 # GadaInfo Sync
 
-An open-source, JSON-first synchronization toolkit for reliable offline data collection. It is designed to download versioned JSON form definitions and reference datasets, deliver submissions with verified receipts, and receive explicit server commands for submission review and local retention. Developers will be able to use it with GadaInfo or an independently operated backend that implements the protocol.
+An open-source, JSON-first synchronization toolkit for reliable offline data collection. It is designed to download versioned JSON form definitions and reference datasets, deliver submissions with verified receipts, and receive explicit server commands for submission review, local retention and withdrawal of unexecuted requests. Developers will be able to use it with GadaInfo or an independently operated backend that implements the protocol.
 
 **Status: early prerelease development.** The planned first consumer is the GadaInfo Flutter application, followed by specialized collection apps such as feedback kiosks.
 

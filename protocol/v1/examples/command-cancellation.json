@@ -1,0 +1,16 @@
+{
+  "type": "command_batch",
+  "protocolVersion": "1.0",
+  "commands": [
+    {
+      "clientId": "00000001-1111-4111-8111-000000000001",
+      "submissionId": "demo-record-001",
+      "expectedRevision": 1,
+      "issuedAt": "2026-12-21T09:00:00Z",
+      "commandId": "00000022-1111-4111-8111-000000000022",
+      "action": "cancel_command",
+      "targetCommandId": "00000020-1111-4111-8111-000000000020",
+      "targetAction": "return_to_draft"
+    }
+  ]
+}

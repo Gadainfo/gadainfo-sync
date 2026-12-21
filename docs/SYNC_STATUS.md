@@ -38,6 +38,9 @@ await coordinator.close();
 | Field | Meaning |
 | --- | --- |
 | `draftCount` | Editable local drafts, including open corrections or replacements |
+| `reviewDraftCount` | Editable server-returned drafts with review metadata |
+| `pendingCommandAcknowledgementCount` | Durable local command outcomes still awaiting confirmation from the server |
+| `deferredCommandCount` | Command outcomes that remain deferred, irrespective of receipt delivery |
 | `readyCount` | Current pending operations with available dependencies and an eligible retry time |
 | `retryScheduledCount` | Current eligible operations with a future retry time, including reserved in-flight operations awaiting a receipt |
 | `blockedCount` | Current pending operations withheld because a form or pinned reference dataset is unavailable |
@@ -71,8 +74,10 @@ final diagnostics = {
 
 The explicit diagnostic projections contain counts, timestamps, fixed state/transport categories and retry hints. They exclude submission/operation IDs, tenant or principal identifiers, JSON answers, server rejection messages, credentials and raw exceptions. Record-level status is intended for the scoped local UI and may contain sensitive rejection text. The SDK provides these projections for application-managed logging.
 
+Command status uses the same committed state observation mechanism. See [command progress and history](SERVER_COMMANDS.md#observe-commands-and-review-progress) for `watchCommandStatuses`, command-detail pagination and the command coordinator's transient activity stream.
+
 ## Persistence adapter requirements
 
 The `SubmissionQueuePersistence.changes` broadcast stream must invalidate observers after each committed mutation affecting the scope, including form and dataset downloads and commits whose confirmation was lost. Do not emit events for rollback or read-only transactions. Bind observers to the backing store and scope so independent coordinators and writers share invalidations. Close or invalidate observers when the authenticated storage context changes. A platform adapter may use a database change mechanism or publish a refresh when it learns that another process has committed.
 
-Implement `readQueueStatus(now)` using an atomic read with the same eligibility joins and due-time comparisons as `readReady` and `nextPendingAttemptAt`, including dataset and form availability. Use the supplied UTC time for `observedAt`. Compute counts and earliest retry times with indexed queries in a production store. `readCurrentOperations` supports bounded status detail reads rather than loading every operation. Persist `writeLastAcceptedAt` in the same transaction as the receipt updates, scoped alongside the queue, and initialize the field to unknown for older stores. The disk-backed reference adapter demonstrates these contracts using fictional temporary files. Production mobile database notifications, process recovery and actual background scheduling remain Flutter integration work.
+Implement `readQueueStatus(now)` using an atomic read with the same eligibility joins and due-time comparisons as `readReady` and `nextPendingAttemptAt`, including dataset and form availability. Use the supplied UTC time for `observedAt`. Compute counts and earliest retry times with indexed queries in a production store. Include open review drafts, deferred command receipts and pending command acknowledgement counts in the same snapshot. `readCurrentOperations` supports bounded status detail reads rather than loading every operation. Persist `writeLastAcceptedAt` in the same transaction as the receipt updates, scoped alongside the queue, and initialize the field to unknown for older stores. The disk-backed reference adapter demonstrates these contracts using fictional temporary files. Production mobile database notifications, process recovery and actual background scheduling remain Flutter integration work.

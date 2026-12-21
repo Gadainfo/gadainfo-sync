@@ -18,6 +18,9 @@ enum QueueBlockReason { formUnavailable, datasetUnavailable }
 final class SubmissionQueueStatus {
   final DateTime observedAt;
   final int draftCount;
+  final int reviewDraftCount;
+  final int pendingCommandAcknowledgementCount;
+  final int deferredCommandCount;
   final int readyCount;
   final int retryScheduledCount;
   final int blockedCount;
@@ -30,6 +33,9 @@ final class SubmissionQueueStatus {
   SubmissionQueueStatus(
       {required this.observedAt,
       required this.draftCount,
+      required this.reviewDraftCount,
+      required this.pendingCommandAcknowledgementCount,
+      required this.deferredCommandCount,
       required this.readyCount,
       required this.retryScheduledCount,
       required this.blockedCount,
@@ -41,12 +47,16 @@ final class SubmissionQueueStatus {
     if (!observedAt.isUtc ||
         [
           draftCount,
+          reviewDraftCount,
+          pendingCommandAcknowledgementCount,
+          deferredCommandCount,
           readyCount,
           retryScheduledCount,
           blockedCount,
           acceptedCount,
           failedCount
         ].any((count) => count < 0) ||
+        reviewDraftCount > draftCount ||
         [nextAttemptAt, nextRetryAt, lastAcceptedAt]
             .any((date) => date != null && !date.isUtc) ||
         (readyCount + retryScheduledCount == 0) != (nextAttemptAt == null) ||
@@ -65,6 +75,10 @@ final class SubmissionQueueStatus {
   JsonObject toDiagnostics() => {
         'observedAt': observedAt.toIso8601String(),
         'draftCount': draftCount,
+        'reviewDraftCount': reviewDraftCount,
+        'pendingCommandAcknowledgementCount':
+            pendingCommandAcknowledgementCount,
+        'deferredCommandCount': deferredCommandCount,
         'pendingCount': pendingCount,
         'readyCount': readyCount,
         'retryScheduledCount': retryScheduledCount,

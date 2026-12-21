@@ -20,4 +20,6 @@
 
 - Durable scoped server command coordinator, immutable command ledger, exact partial receipt acknowledgement echoes, local acknowledged JSON payload deletion and automatic pinned form retention. Return-to-draft supports review metadata, original-version snapshot recovery and correction resubmission. Purged operations retain minimal identity and receipt metadata.
 
+- Scoped command history and live execution progress, aggregate open-review and pending-acknowledgement counts, and durable cancellation of unexecuted commands. The additive cancellation action preserves applied effects and supports earlier command ledger records.
+
 The SDK remains in prerelease development. Production encrypted platform storage, lifecycle timers, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.
