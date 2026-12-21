@@ -262,6 +262,11 @@ void main() {
     ]);
     reopen();
     expect(await datasets.findVersion(roster, 1), isNull);
+    expect((await outbox.readStatus()).blockedCount, 1);
+    expect(
+        (await outbox.findOperationStatus(queued.upload.operationId))
+            ?.blockedBy,
+        QueueBlockReason.datasetUnavailable);
     await expectLater(
         datasets.findItem(roster, 1, 'A'), throwsA(isA<DatasetNotReady>()));
     final transport = Transport(scope,

@@ -16,4 +16,6 @@
 
 - Scoped reference dataset manifests, resumable item pagination, stable IDs, immutable version retention, availability notices, offline search and membership validation for single and multiple selections against pinned dataset bindings. Queue eligibility also accounts for complete authorized dataset dependencies.
 
+- Stream-based upload activity and durable scoped queue snapshots, including ready/retry/blocked counts, paginated operation failure details, last committed acceptance time, retry deadline refresh and value-free diagnostic projections. The persistence adapter contract now includes scoped commit notifications and aggregate status reads.
+
 The SDK remains in prerelease development. Production encrypted platform storage, lifecycle timers, command execution, cross-platform schema conformance, and backend adapters are planned work.

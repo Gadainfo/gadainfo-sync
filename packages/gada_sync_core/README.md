@@ -70,3 +70,16 @@ if (result.status == SubmissionSyncStatus.completed) {
 Each pass processes one bounded batch. Concurrent calls on the same coordinator share a future. Storage adapters must serialize upload sessions per scope, persist receipts atomically and hold no database write transaction during network I/O. Transport adapters must enforce the deadline and bind credentials to the selected scope. Queue selection and scheduling determine when remaining or retryable work becomes eligible for another pass.
 
 For a durable queue with automatic retry eligibility, provide a `SubmissionQueuePersistence` adapter to `PersistentSubmissionOutbox`. It persists immutable operations and attempt reservations before network I/O, retains verified receipts, supports explicit failed-record replacement and exposes `nextPendingAttemptAt()` for the application scheduler. See [the persistent outbox guide](../../docs/PERSISTENT_OUTBOX.md) and [the storage and transport contract](../../docs/SUBMISSION_SYNC.md) for the detailed adapter requirements and failure handling. Run `dart pub get`, `dart analyze`, `dart test` from this directory.
+
+## Observe queue status and upload activity
+
+```dart
+final queueSubscription = outbox.watchStatus().listen((status) {
+  print('Pending: ${status.pendingCount}');
+});
+final activitySubscription = coordinator.watchActivity().listen((activity) {
+  print('Phase: ${activity.phase.name}');
+});
+```
+
+The queue snapshot reports scoped committed state, including blocked records, retries and the last verified acceptance time. Use `listOperationStatuses` for paginated failure details and the `toDiagnostics()` projections for value-free telemetry. Cancel subscriptions and close the coordinator when its scoped context is retired. See [synchronization status and diagnostics](../../docs/SYNC_STATUS.md).
