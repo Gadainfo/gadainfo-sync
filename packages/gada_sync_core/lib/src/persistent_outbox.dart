@@ -3,6 +3,7 @@ import 'dart:math';
 import 'protocol.dart';
 import 'json_equality.dart';
 import 'form_validation.dart';
+import 'dataset_store.dart';
 import 'submission_sync.dart';
 
 /// Bounded exponential backoff. Jitter spreads concurrent devices' requests.
@@ -322,7 +323,8 @@ String _secureUuid() {
 /// Transactional record access for an installation-scoped persistent store.
 /// Implementations must provide atomic commit/rollback. Returned records cannot
 /// be mutated. Queries must respect current records, status and due times.
-abstract interface class SubmissionQueueTransaction {
+abstract interface class SubmissionQueueTransaction
+    implements DatasetTransaction {
   // Form definitions and cursor share the same scope and transaction as drafts
   // and the queue. Implementations retain immutable historical versions.
   Future<String?> readFormCursor();
@@ -355,7 +357,8 @@ abstract interface class SubmissionQueueTransaction {
 
   /// Current pending records due by [now], in deterministic order by due time,
   /// enqueue time and operation ID. Exclude deleted/revoked or missing forms
-  /// and missing pinned versions. Never return more than [limit].
+  /// and missing pinned form or dataset versions, incomplete datasets, and
+  /// deleted or revoked datasets. Never return more than [limit].
   Future<List<QueuedSubmission>> readReady(DateTime now, int limit);
 
   /// Earliest due time among operations whose pinned form is still eligible.
@@ -452,6 +455,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     final definition =
         await _requireForm(tx, upload.formId, upload.formVersion);
     FormResponseValidator(definition).requireValid(upload.data);
+    await validateDatasetSelections(tx, definition, upload.data);
   }
 
   /// Create an incomplete JSON response. Both IDs are reserved durably before
@@ -732,8 +736,9 @@ final class _PersistentUploadSession
       }
       final result = <QueuedSubmission>[];
       for (final entry in entries) {
-        await _outbox._requireForm(
+        final definition = await _outbox._requireForm(
             tx, entry.upload.formId, entry.upload.formVersion);
+        await requireFormDatasets(tx, definition);
         final attempt = entry._reserve(
             now.add(_outbox.retryPolicy.delayForAttempt(entry.attempts + 1)));
         await tx.put(attempt);

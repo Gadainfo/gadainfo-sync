@@ -8,16 +8,26 @@ The normative message shapes are in [sync.schema.json](../protocol/v1/sync.schem
 | --- | --- |
 | `form_definition` | Server to SDK |
 | `form_changes` | Server to SDK |
+| `dataset_changes` | Server to SDK |
+| `dataset_items` | Server to SDK |
 | `submission_batch` | SDK to server |
 | `submission_receipts` | Server to SDK |
 | `command_batch` | Server to SDK |
 | `command_receipts` | SDK to server |
 
-Form definitions carry a stable form ID, immutable positive integer version, JSON Schema 2020-12 response schema and optional UI schema. The UI schema is application-owned JSON and never executed by the SDK. The response schema describes the collected JSON object. Any references needed for offline validation must be available locally. The [offline catalog](FORM_CATALOG.md) implements scoped incremental definition downloads. Dataset and attachment endpoints are planned follow-on work.
+Form definitions carry a stable form ID, immutable positive integer version, JSON Schema 2020-12 response schema and optional UI schema. The UI schema is application-owned JSON and never executed by the SDK. The response schema describes the collected JSON object. Any references needed for offline validation must be available locally. The [offline catalog](FORM_CATALOG.md) implements scoped incremental definition downloads. Reference dataset manifests and item pages support [offline lookup and validation](REFERENCE_DATASETS.md). Concrete endpoints and attachment transfers are follow-on work.
 
 ### Incremental definition changes
 
 A `form_changes` page includes `fromCursor` (nullable for initial collection), `nextCursor`, `hasMore`, and an ordered `changes` array of up to 500 items. An `available` change carries `formId` and a matching full definition. An `archived`, `deleted` or `revoked` change carries the form ID and availability. The server returns a page bounded by the requested limit and provides the continuation token for the authenticated scope. An unchanged cursor is valid only for an empty terminal page. Clients compare the echoed cursor with their request, enforce the limit, reject version rollback or changed content under an existing version, and atomically commit the page and cursor. The JSON Schema checks message shape; correlation, cursor progression and immutable version contents are additionally checked by the SDK. Existing pinned versions are retained locally.
+
+### Reference datasets
+
+A `dataset_changes` page carries scoped opaque catalog cursors and ordered changes. An available change includes a manifest containing a dataset ID, immutable integer version, title and nonnegative item count. Archived, deleted and revoked changes carry the dataset ID and status. Servers must supply every historical version needed by authorized pinned forms. Dataset availability notices are explicit. Row removal is represented by a newer immutable snapshot omitting an item.
+
+`dataset_items` carries a dataset ID and version, the echoed opaque input cursor, a nullable next cursor and up to 500 unique items. Each item has a stable string ID, label and optional JSON attributes. A null next cursor marks completion and total unique items must match the manifest count. The SDK commits rows and progress together, rejects duplicate IDs across pages and exposes a version for lookup only when complete.
+
+A form may include `datasetBindings`, a list of distinct nonempty JSON Pointers, dataset IDs, pinned versions and `single` or `multiple` selection. Respondents submit stable item IDs as JSON string values or arrays. JSON Schema governs required and nullable values; the SDK validates membership against complete authorized snapshots before new queue operations. See the [dataset-bound form example](../protocol/v1/examples/dataset-bound-form.json).
 
 ### Submission identity and receipts
 
@@ -37,4 +47,4 @@ The receipt reports `applied`, `already_applied`, `deferred`, or `rejected` and 
 
 ### Current implementation status
 
-The protocol and Dart-side decoding and receipt correlation are implemented. The Dart [submission coordinator](SUBMISSION_SYNC.md) now implements one bounded upload pass through replaceable scoped storage and transport contracts. A [persistent queue state machine](PERSISTENT_OUTBOX.md) now implements durable operation reservations and retry scheduling over a storage adapter. The offline catalog now implements paged definition downloads and pinned response validation through scoped adapters. Production encrypted persistence, command execution, attachment transfer, authentication/enrollment and production API adapters will be implemented in subsequent PRs. The initial positive and negative fixtures are fictional and language independent. The Python checker also validates example answer payloads against their form schema. Dart checks the protocol envelope, identity and receipt invariants and validates new responses against locally cached form schemas. Server-side validation and full cross-platform conformance remain release requirements.
+The protocol and Dart-side decoding and receipt correlation are implemented. The Dart [submission coordinator](SUBMISSION_SYNC.md) now implements one bounded upload pass through replaceable scoped storage and transport contracts. A [persistent queue state machine](PERSISTENT_OUTBOX.md) now implements durable operation reservations and retry scheduling over a storage adapter. The offline catalog now implements paged definition downloads, pinned response validation, versioned reference dataset downloads and membership validation through scoped adapters. Production encrypted persistence, command execution, attachment transfer, authentication/enrollment and production API adapters will be implemented in subsequent PRs. The initial positive and negative fixtures are fictional and language independent. The Python checker also validates example answer payloads against their form schema. Dart checks the protocol envelope, identity and receipt invariants and validates new responses against locally cached form schemas. Server-side validation and full cross-platform conformance remain release requirements.

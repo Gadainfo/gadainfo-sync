@@ -1,0 +1,24 @@
+{
+  "type": "dataset_items",
+  "protocolVersion": "1.0",
+  "datasetId": "demo-roster",
+  "version": 1,
+  "fromCursor": null,
+  "nextCursor": null,
+  "items": [
+    {
+      "itemId": "DEMO-001",
+      "label": "Example participant A",
+      "attributes": {
+        "team": "A"
+      }
+    },
+    {
+      "itemId": "DEMO-002",
+      "label": "Example participant B",
+      "attributes": {
+        "team": "B"
+      }
+    }
+  ]
+}

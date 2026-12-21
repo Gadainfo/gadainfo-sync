@@ -22,6 +22,10 @@ void main() {
       final json = jsonDecode(file.readAsStringSync()) as JsonObject;
       expect(() {
         switch (json['type']) {
+          case 'dataset_changes':
+            DatasetChangePage.fromJson(json);
+          case 'dataset_items':
+            DatasetItemPage.fromJson(json);
           case 'form_changes':
             FormChangePage.fromJson(json);
           case 'form_definition':
@@ -69,6 +73,22 @@ void main() {
     json['fromCursor'] = null;
     firstEntry(json, 'changes')['formId'] = 'another-form';
     expect(() => FormChangePage.fromJson(json), throwsFormatException);
+  });
+
+  test('dataset wire fixtures, binding pointers and item cursor invariants',
+      () {
+    final feed = fixture('dataset-changes');
+    final rows = fixture('dataset-items');
+    final bound = fixture('dataset-bound-form');
+    expect(DatasetChangePage.fromJson(feed).toJson(), feed);
+    expect(DatasetItemPage.fromJson(rows).toJson(), rows);
+    expect(FormDefinition.fromJson(bound).datasetBindings.single.path,
+        '/employeeId');
+    final duplicate = (rows['items'] as List<Object?>);
+    duplicate.add(duplicate.first);
+    expect(() => DatasetItemPage.fromJson(rows), throwsFormatException);
+    firstEntry(bound, 'datasetBindings')['path'] = '/bad~2pointer';
+    expect(() => FormDefinition.fromJson(bound), throwsFormatException);
   });
 
   test('Dart validator agrees with shared fictional response fixtures', () {

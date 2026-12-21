@@ -24,6 +24,20 @@ final forms = await catalog.listAvailable();
 
 See [the offline form catalog](../../docs/FORM_CATALOG.md) for incremental downloads, availability, JSON Schema validation, and adapter requirements.
 
+## Download reference datasets
+
+```dart
+final datasets = OfflineReferenceDatasets(persistence: persistence);
+await datasets.syncChangesOnce(datasetTransport);
+final progress = await datasets.syncVersionOnce(datasetTransport, 'demo-roster', 1);
+if (progress.complete) {
+  final choices = await datasets.search('demo-roster', 1, query: 'example');
+  // Store a selected choice's stable itemId in the response.
+}
+```
+
+Download further pages until the catalog and required versions are complete. Forms can pin reference dataset versions using `datasetBindings`; the outbox checks membership before creating new upload operations. See [offline reference datasets](../../docs/REFERENCE_DATASETS.md) for the protocol and persistence contract.
+
 ## Collect and save drafts offline
 
 ```dart
