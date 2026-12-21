@@ -1,0 +1,35 @@
+{
+  "type": "command_batch",
+  "protocolVersion": "1.0",
+  "commands": [
+    {
+      "commandId": "00000020-1111-4111-8111-000000000020",
+      "clientId": "00000001-1111-4111-8111-000000000001",
+      "submissionId": "demo-record-001",
+      "expectedRevision": 1,
+      "issuedAt": "2026-12-21T09:00:00Z",
+      "action": "return_to_draft",
+      "reason": "Confirm the attendance response.",
+      "fields": [
+        "/attendance"
+      ],
+      "snapshot": {
+        "formId": "attendance-demo",
+        "formVersion": 1,
+        "collectedAt": "2026-12-21T09:00:00Z",
+        "data": {
+          "employeeId": "DEMO-001",
+          "attendance": "present"
+        }
+      }
+    },
+    {
+      "commandId": "00000021-1111-4111-8111-000000000021",
+      "clientId": "00000002-1111-4111-8111-000000000002",
+      "submissionId": "demo-record-002",
+      "expectedRevision": 1,
+      "issuedAt": "2026-12-21T09:00:00Z",
+      "action": "delete_submission"
+    }
+  ]
+}

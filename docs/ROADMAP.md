@@ -1,0 +1,101 @@
+# GadaInfo Sync SDK roadmap
+
+## Objective
+
+Build a small, open-source, offline-first SDK for collecting JSON responses against versioned JSON form definitions. It should work with GadaInfo and independently operated backends. The existing GadaInfo Flutter app will be the first production consumer and a feedback kiosk will be the second. Future browser and Node.js SDKs should use the same language-independent protocol.
+
+Open-source work is developed on feature branches, reviewed in pull requests, and released with documented compatibility guarantees. Keep an item open until its behavior is verified. The public project contains the protocol, SDKs, sample backend and fictional examples. GadaInfo's commercial backend and customer applications consume the published packages.
+
+## Architecture
+
+| Component | Purpose |
+| --- | --- |
+| `protocol` | Versioned JSON Schema 2020-12 contracts, interoperability fixtures and documentation |
+| `gada_sync_core` | Pure Dart protocol and synchronization orchestration, with replaceable storage and transport interfaces |
+| `gada_sync_flutter` | Encrypted persistent storage, attachments, connectivity and lifecycle integration |
+| `gada_sync_gadainfo` | GadaInfo authentication and protocol transport adapter |
+| Reference server | Independently runnable implementation of the protocol for developers and conformance tests |
+| `@gadainfo/sync` | Later TypeScript implementation for browser and Node.js with environment-specific storage |
+
+The protocol pulls definitions and reference datasets, uploads submissions, and delivers explicit commands. A correction can retrieve a single authorized submission and its required definition. Applications own UI design and may interpret an optional custom UI schema. JSON Schema defines response validation, with the JSON Schema dialect stated explicitly. Keep network and storage adapters replaceable. Offline collection must remain usable after process termination and prolonged loss of connectivity.
+
+## Phase 1 — Protocol and repository foundation
+
+- [x] Agree on unidirectional data submission, definition download and narrowly scoped server commands.
+- [x] Select JSON Schema Draft 2020-12 for protocol and form response schemas.
+- [x] Initialize a separate local repository and contribution process. Proposed licence is Apache-2.0.
+- [ ] Establish the public GitHub organization and repository, maintainer roles, protected main branch, PR checks, private security reporting and release policy.
+- [x] Create a canonical protocol schema for versioned form definitions, submission batches, per-record receipts, server commands and command receipts. See `protocol/v1/sync.schema.json`.
+- [x] Add interoperable positive and negative JSON fixtures, schema validation and CI. The local `tools/check_protocol.py` check passed against six positive messages, five shared negative fixtures and additional invalid cases. CI workflow prepared for the first PR.
+- [x] Add pure Dart models and verify acknowledgment correlation, partial results, replay and command parsing. Static analysis and 19 Dart tests passed locally.
+- [ ] Review protocol boundaries with backend and Flutter maintainers, document compatibility rules, and merge first PR.
+
+## Phase 2 — Reliable Dart engine
+
+- [ ] Define storage and transport interfaces with explicit atomic transactions and account/device scopes.
+- [ ] Create and persist client record IDs and per-revision operation IDs before any network request.
+- [ ] Store draft and queued revisions separately, with immutable queued payloads and verified server receipt state.
+- [ ] Implement bounded batching, retry with exponential backoff/jitter, request timeouts, server throttling, cancellation and explicit failed-record recovery.
+- [ ] Handle partial batch acceptance, lost replies, malformed or mismatched acknowledgments, repeated synchronization and app restarts. A missing acknowledgement keeps the record pending.
+- [ ] Download form definitions incrementally and cache historical versions while any draft or pending submission needs them. Handle deleted/archived definitions, access revocation and version incompatibility.
+- [ ] Validate submitted JSON with the pinned response schema and support offline-resolvable schemas. Avoid arbitrary network fetches of schema references. Validate again server-side. Support optional presentation metadata without coupling the SDK to a field renderer.
+- [ ] Support versioned reference datasets with stable IDs, bounded downloads, revision retention and removal notices. Support offline search and validation against cached versions.
+- [ ] Expose stream-based sync state, pending counts, per-item failure details, last success and diagnostics with value-free logs.
+- [ ] Add a deterministic fake transport and shared conformance suite. Verify two simultaneous sync requests cannot send or mutate the same queue concurrently.
+
+## Phase 3 — Server commands and review lifecycle
+
+- [ ] Add durable command inbox and acknowledgment outbox. Apply a command and record its result in the same local transaction. Repeat delivery and lost receipts are safe.
+- [ ] Enforce authenticated, server-derived organization, principal and installation scope. Bind commands to a record and expected revision. Command IDs are unique and immutable.
+- [ ] Implement local-only deletion for explicitly identified acknowledged revisions. Keep server records and minimal local receipts. Do not mistake unacknowledged data for successfully delivered data. Define authorized revocation behavior separately.
+- [ ] Support the form retention policy to purge acknowledged local payloads and orphaned attachments. Preserve the receipt that identifies the accepted server revision.
+- [ ] Implement return-to-draft with reason, optional affected JSON Pointer fields and due date. Recover a purged payload and its original form version using a narrowly scoped authorized correction snapshot. Preserve previous accepted revision server-side.
+- [ ] Resubmit corrections under the same record ID with a new operation ID, return command ID and expected base revision. Reject stale edits and acknowledge accepted revisions individually.
+- [ ] Coordinate multiple devices, reassignments, overlapping commands, command cancellation, duplicate delivery and stale local state. Tests cover offline editing, pending corrections and command/receipt interruption.
+- [ ] Add authorized form archive and refresh, dataset refresh, approval/lock and access revocation commands only after their semantics are defined and tested.
+- [ ] Expose commands and their outcomes through status streams so applications display user-friendly review requests and administrators can see actual execution.
+
+## Phase 4 — Flutter integration package
+
+- [ ] Implement encrypted SQLite storage and secure key lifecycle, with account and installation partitioning. Include schema upgrades, transaction recovery and low-storage handling.
+- [ ] Implement attachment queue with stable file IDs, encrypted local storage, content integrity and resumable uploads. Link a submission only to successfully accepted/scanned attachments. Retry without duplicate uploads.
+- [ ] Integrate connectivity and app lifecycle events, foreground sync and platform-supported background jobs. Distinguish network connectivity from reachable server. Document platform constraints for Android and iOS.
+- [ ] Add tests for crash/restart, overlapping triggers, switching organizations, logout, expired tokens, revoked credentials, partial uploads and offline drafts.
+- [ ] Test on physical Android and iOS devices with intermittent networks, slow links, and several days offline. Measure transferred bytes, memory and battery use.
+
+## Phase 5 — GadaInfo API and adapter
+
+- [ ] Implement the versioned sync API in `gadainfo-backend` using existing authorization, tenant storage routing, form, submission, correction, audit and upload services. Maintain compatibility during rollout.
+- [ ] Define enrollment and authentication for user sessions and scoped unattended kiosk installations. Enforce server-side tenant, form, permission and entitlement checks.
+- [ ] Implement durable server operation deduplication, revision checks, scoped command dispatch, receipts and audit events in the appropriate tenant storage.
+- [ ] Implement the `gada_sync_gadainfo` adapter using the public protocol with token callbacks and configurable base URL, with no embedded keys.
+- [ ] Add dashboard controls for returning submissions, review reasons, command delivery status, retention policies and device scope. Preserve submitted revisions and reflect review state in analytics appropriately.
+- [ ] Verify form deletion, retention, corrections and provenance through the real API. Use fictional records, maintain existing permission rules, and avoid production data.
+
+## Phase 6 — Replace existing Flutter synchronization
+
+- [ ] Audit current encrypted storage, draft data, attachment references, form caches and pending submissions. Document the migration mapping and rollback path.
+- [ ] Introduce a tested, resumable migration that verifies counts, IDs, payloads and attachments before retiring legacy storage. Preserve unsynced data and existing receipt identity across updates.
+- [ ] Switch normal form download, save draft, submit, sync status, media and local retention flows to SDK entry points. Remove superseded sync logic only after parity and recovery tests pass.
+- [ ] Provide an accessible correction inbox, affected question highlighting, reason, deadline and resubmission workflow. Show local-only vs server-confirmed state throughout the app.
+- [ ] Run full Flutter-to-backend offline capture/reconnect/correction/purge journey against an isolated stack. Refresh user guide screenshots and generated artifacts in both themes when affected.
+- [ ] Release to staging with migration rehearsal and monitor a staged rollout.
+
+## Phase 7 — Independent adoption and release
+
+- [ ] Create an independent reference server using a local database, authorization, schema validation and command receipts. Provide a custom Flutter collection example with fictional JSON schemas and an independent backend.
+- [ ] Publish protocol conformance fixtures, architecture, quickstart, troubleshooting, API docs and contribution templates. Include safe defaults and observable failure states.
+- [ ] Review dependency licences, security model, supply chain, accessibility of sample UI and support expectations. Obtain maintainer review before a public package release.
+- [ ] Release versioned packages to pub.dev under an organization-controlled verified publisher. Publish release notes and compatibility guidance.
+- [ ] Document sector-neutral SDG relevance, deployment independence and demonstrated reliability for open-source grant and digital public good applications.
+- [ ] Plan a TypeScript SDK covering browser IndexedDB and Node.js storage, sharing protocol conformance fixtures. Preserve platform-appropriate credentials, media and scheduling behavior.
+
+## Phase 8 — GadaPulse
+
+- [ ] Provision a fictional customer feedback project, form, branch/terminal configuration, NPS indicator, dashboard, alerts and agent through GadaInfo.
+- [ ] Create an offline-first Flutter kiosk with neutral NPS ratings, attention animation, anonymous submission and QR collection flow. Use scoped device authorization and immediate local retention cleanup after verified acknowledgment.
+- [ ] Verify end-to-end behavior across multiple simulated locations, network outages, repeated taps, re-enrollment and review permissions.
+
+## Release gates
+
+The SDK is ready for a public first stable release when the independently operated server and GadaInfo both pass protocol conformance and fault-injection tests, durable storage has been exercised on actual devices, the legacy Flutter migration preserves pending data, and documentation allows a developer to integrate a custom JSON form without relying on GadaInfo. Each future protocol change receives a compatibility assessment and a reviewed PR.

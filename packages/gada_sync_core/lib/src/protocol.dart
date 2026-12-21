@@ -1,0 +1,638 @@
+/// A JSON object with recursively immutable values when decoded by this library.
+typedef JsonObject = Map<String, Object?>;
+
+const protocolVersion = '1.0';
+const jsonSchemaDialect = 'https://json-schema.org/draft/2020-12/schema';
+const maxBatchSize = 500;
+const _maxVersion = 2147483647;
+final _uuidPattern = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+final _timestampPattern = RegExp(
+  r'^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$',
+);
+final _pointerPattern = RegExp(r'^(?:/(?:[^~/]|~[01])*)*$');
+
+/// Freeze a JSON tree so callers cannot modify an operation after queueing it.
+Object? _freeze(Object? value, [Set<Object>? ancestors]) {
+  if (value == null || value is String || value is bool) return value;
+  if (value is num && value.isFinite) return value;
+  final seen = ancestors ?? Set<Object>.identity();
+  if (!seen.add(value)) throw const FormatException('Cyclic JSON value');
+  try {
+    if (value is List<Object?>) {
+      return List<Object?>.unmodifiable(
+          value.map((item) => _freeze(item, seen)));
+    }
+    if (value is Map<String, Object?>) {
+      return Map<String, Object?>.unmodifiable(
+        value.map((key, item) => MapEntry(key, _freeze(item, seen))),
+      );
+    }
+    throw const FormatException('Value must be valid JSON');
+  } finally {
+    seen.remove(value);
+  }
+}
+
+class _Reader {
+  final JsonObject json;
+
+  _Reader(Object? input) : json = _object(input);
+
+  static JsonObject _object(Object? input) {
+    if (input is! Map<String, Object?>) {
+      throw const FormatException('Expected a JSON object');
+    }
+    return _freeze(input) as JsonObject;
+  }
+
+  void keys(Set<String> required, [Set<String> optional = const {}]) {
+    if (!json.keys.toSet().containsAll(required) ||
+        json.keys.any(
+          (key) => !required.contains(key) && !optional.contains(key),
+        )) {
+      throw const FormatException('Missing or unexpected protocol property');
+    }
+  }
+
+  String text(String key, {int maxLength = 256}) {
+    final value = json[key];
+    if (value is! String ||
+        value.trim().isEmpty ||
+        value.runes.length > maxLength) {
+      throw FormatException('Invalid $key');
+    }
+    return value;
+  }
+
+  String uuid(String key) {
+    final value = text(key);
+    if (!_uuidPattern.hasMatch(value)) {
+      throw FormatException('Invalid $key UUID');
+    }
+    return value;
+  }
+
+  int version(String key) {
+    final value = json[key];
+    if (value is! num || value < 1 || value > _maxVersion || value % 1 != 0) {
+      throw FormatException('Invalid $key');
+    }
+    return value.toInt();
+  }
+
+  String timestamp(String key) {
+    final value = text(key, maxLength: 256);
+    final parsed = DateTime.tryParse(value);
+    // DateTime.parse normalizes invalid calendar dates. Compare the calendar
+    // portion after parsing to reject those instead of accepting them silently.
+    if (!_timestampPattern.hasMatch(value) ||
+        parsed == null ||
+        parsed.toIso8601String().substring(0, 19) != value.substring(0, 19)) {
+      throw FormatException('Invalid UTC timestamp for $key');
+    }
+    return value;
+  }
+
+  bool boolean(String key) {
+    final value = json[key];
+    if (value is! bool) throw FormatException('Invalid $key');
+    return value;
+  }
+
+  JsonObject object(String key) => _object(json[key]);
+
+  List<Object?> list(String key, {int min = 0, int max = maxBatchSize}) {
+    final value = json[key];
+    if (value is! List<Object?> || value.length < min || value.length > max) {
+      throw FormatException('Invalid $key list');
+    }
+    return value;
+  }
+
+  void message(
+    String kind,
+    Set<String> required, [
+    Set<String> optional = const {},
+  ]) {
+    keys({'type', 'protocolVersion', ...required}, optional);
+    if (json['type'] != kind || json['protocolVersion'] != protocolVersion) {
+      throw const FormatException('Unsupported protocol message or version');
+    }
+  }
+}
+
+/// Versioned definition of an application's JSON response and UI metadata.
+final class FormDefinition {
+  final JsonObject _json;
+  final String formId;
+  final int version;
+  final String title;
+  final JsonObject dataSchema;
+  final JsonObject? uiSchema;
+  final bool purgeAfterAcknowledgement;
+
+  FormDefinition._(
+    this._json,
+    this.formId,
+    this.version,
+    this.title,
+    this.dataSchema,
+    this.uiSchema,
+    this.purgeAfterAcknowledgement,
+  );
+
+  factory FormDefinition.fromJson(Object? value) {
+    final reader = _Reader(value);
+    reader.message(
+      'form_definition',
+      {'formId', 'version', 'title', 'dataSchema', 'retention'},
+      {'uiSchema'},
+    );
+    final schema = reader.object('dataSchema');
+    if (schema[r'$schema'] != jsonSchemaDialect || schema['type'] != 'object') {
+      throw const FormatException(
+        'Expected a JSON Schema 2020-12 object schema',
+      );
+    }
+    final retention = reader.json['retention'];
+    if (retention != 'retain' && retention != 'purge_after_ack') {
+      throw const FormatException('Invalid form retention policy');
+    }
+    return FormDefinition._(
+      reader.json,
+      reader.text('formId'),
+      reader.version('version'),
+      reader.text('title', maxLength: 512),
+      schema,
+      reader.json.containsKey('uiSchema') ? reader.object('uiSchema') : null,
+      retention == 'purge_after_ack',
+    );
+  }
+
+  JsonObject toJson() => _json;
+}
+
+/// Links a revised upload to the reviewed server revision and return command.
+final class Correction {
+  final String commandId;
+  final int baseRevision;
+
+  Correction._(this.commandId, this.baseRevision);
+
+  factory Correction.fromJson(Object? value) {
+    final reader = _Reader(value)..keys({'commandId', 'baseRevision'});
+    return Correction._(
+      reader.uuid('commandId'),
+      reader.version('baseRevision'),
+    );
+  }
+
+  JsonObject toJson() => {'commandId': commandId, 'baseRevision': baseRevision};
+}
+
+/// One immutable upload operation. `clientId` survives future corrections;
+/// `operationId` is reused only for retries of this specific operation.
+final class SubmissionUpload {
+  final JsonObject _json;
+  final String operationId;
+  final String clientId;
+  final String formId;
+  final int formVersion;
+  final String collectedAt;
+  final JsonObject data;
+  final Correction? correction;
+
+  SubmissionUpload._(
+    this._json,
+    this.operationId,
+    this.clientId,
+    this.formId,
+    this.formVersion,
+    this.collectedAt,
+    this.data,
+    this.correction,
+  );
+
+  factory SubmissionUpload.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..keys(
+        {
+          'operationId',
+          'clientId',
+          'formId',
+          'formVersion',
+          'collectedAt',
+          'data',
+        },
+        {'correction'},
+      );
+    return SubmissionUpload._(
+      reader.json,
+      reader.uuid('operationId'),
+      reader.uuid('clientId'),
+      reader.text('formId'),
+      reader.version('formVersion'),
+      reader.timestamp('collectedAt'),
+      reader.object('data'),
+      reader.json.containsKey('correction')
+          ? Correction.fromJson(reader.json['correction'])
+          : null,
+    );
+  }
+
+  JsonObject toJson() => _json;
+}
+
+final class SubmissionBatch {
+  final List<SubmissionUpload> submissions;
+
+  SubmissionBatch._(this.submissions);
+
+  factory SubmissionBatch.fromJson(Object? value) {
+    final reader = _Reader(value)..message('submission_batch', {'submissions'});
+    final submissions = reader
+        .list('submissions', min: 1)
+        .map(SubmissionUpload.fromJson)
+        .toList();
+    if (submissions.map((item) => item.operationId).toSet().length !=
+            submissions.length ||
+        submissions.map((item) => item.clientId).toSet().length !=
+            submissions.length) {
+      throw const FormatException(
+        'Duplicate operation or record in submission batch',
+      );
+    }
+    return SubmissionBatch._(List.unmodifiable(submissions));
+  }
+
+  JsonObject toJson() => {
+        'type': 'submission_batch',
+        'protocolVersion': protocolVersion,
+        'submissions': submissions.map((item) => item.toJson()).toList(),
+      };
+}
+
+final class SubmissionFailure {
+  final String code;
+  final String message;
+  final bool retryable;
+
+  SubmissionFailure._(this.code, this.message, this.retryable);
+
+  factory SubmissionFailure.fromJson(Object? value) {
+    final reader = _Reader(value)..keys({'code', 'message', 'retryable'});
+    return SubmissionFailure._(
+      reader.text('code', maxLength: 128),
+      reader.text('message', maxLength: 4096),
+      reader.boolean('retryable'),
+    );
+  }
+}
+
+enum SubmissionReceiptStatus { accepted, alreadyAccepted, rejected }
+
+final class SubmissionReceipt {
+  final JsonObject _json;
+  final String operationId;
+  final String clientId;
+  final SubmissionReceiptStatus status;
+  final String? submissionId;
+  final int? revision;
+  final SubmissionFailure? error;
+
+  SubmissionReceipt._(
+    this._json,
+    this.operationId,
+    this.clientId,
+    this.status, {
+    this.submissionId,
+    this.revision,
+    this.error,
+  });
+
+  factory SubmissionReceipt.fromJson(Object? value) {
+    final reader = _Reader(value);
+    final operationId = reader.uuid('operationId');
+    final clientId = reader.uuid('clientId');
+    const common = {'operationId', 'clientId', 'status'};
+    switch (reader.json['status']) {
+      case 'accepted':
+      case 'already_accepted':
+        reader.keys({...common, 'submissionId', 'revision'});
+        return SubmissionReceipt._(
+          reader.json,
+          operationId,
+          clientId,
+          reader.json['status'] == 'accepted'
+              ? SubmissionReceiptStatus.accepted
+              : SubmissionReceiptStatus.alreadyAccepted,
+          submissionId: reader.text('submissionId'),
+          revision: reader.version('revision'),
+        );
+      case 'rejected':
+        reader.keys({...common, 'error'});
+        return SubmissionReceipt._(
+          reader.json,
+          operationId,
+          clientId,
+          SubmissionReceiptStatus.rejected,
+          error: SubmissionFailure.fromJson(reader.json['error']),
+        );
+      default:
+        throw const FormatException('Unknown submission receipt status');
+    }
+  }
+
+  JsonObject toJson() => _json;
+}
+
+/// Verified outcomes keyed by operation ID. The application must persist the
+/// accepted receipts atomically before advancing or deleting queued data.
+final class ReconciledReceipts {
+  final Map<String, SubmissionReceipt> accepted;
+  final Map<String, SubmissionReceipt> rejected;
+  final Set<String> unacknowledgedOperationIds;
+
+  ReconciledReceipts._(
+    Map<String, SubmissionReceipt> accepted,
+    Map<String, SubmissionReceipt> rejected,
+    Set<String> unacknowledged,
+  )   : accepted = Map.unmodifiable(accepted),
+        rejected = Map.unmodifiable(rejected),
+        unacknowledgedOperationIds = Set.unmodifiable(unacknowledged);
+}
+
+final class SubmissionReceipts {
+  final List<SubmissionReceipt> results;
+
+  SubmissionReceipts._(this.results);
+
+  factory SubmissionReceipts.fromJson(Object? value) {
+    final reader = _Reader(value)..message('submission_receipts', {'results'});
+    final results =
+        reader.list('results').map(SubmissionReceipt.fromJson).toList();
+    if (results.map((item) => item.operationId).toSet().length !=
+        results.length) {
+      throw const FormatException('Duplicate submission receipt');
+    }
+    return SubmissionReceipts._(List.unmodifiable(results));
+  }
+
+  /// Validate the entire reply before returning any state changes. Missing
+  /// receipts are retained as pending. Foreign or inconsistent receipts fail.
+  ReconciledReceipts reconcile(SubmissionBatch request) {
+    final pending = {
+      for (final item in request.submissions) item.operationId: item,
+    };
+    final accepted = <String, SubmissionReceipt>{};
+    final rejected = <String, SubmissionReceipt>{};
+    final serverIds = <String>{};
+    for (final receipt in results) {
+      final submission = pending.remove(receipt.operationId);
+      if (submission == null || submission.clientId != receipt.clientId) {
+        throw const FormatException(
+          'Receipt does not match the requested operation',
+        );
+      }
+      if (receipt.status == SubmissionReceiptStatus.rejected) {
+        rejected[receipt.operationId] = receipt;
+        continue;
+      }
+      final expectedRevision = (submission.correction?.baseRevision ?? 0) + 1;
+      if (receipt.revision != expectedRevision ||
+          !serverIds.add(receipt.submissionId!)) {
+        throw const FormatException('Inconsistent accepted submission receipt');
+      }
+      accepted[receipt.operationId] = receipt;
+    }
+    return ReconciledReceipts._(accepted, rejected, pending.keys.toSet());
+  }
+
+  JsonObject toJson() => {
+        'type': 'submission_receipts',
+        'protocolVersion': protocolVersion,
+        'results': results.map((item) => item.toJson()).toList(),
+      };
+}
+
+/// The prior record returned only to support a specific authorized correction.
+final class CorrectionSnapshot {
+  final String formId;
+  final int formVersion;
+  final String collectedAt;
+  final JsonObject data;
+
+  CorrectionSnapshot._(
+    this.formId,
+    this.formVersion,
+    this.collectedAt,
+    this.data,
+  );
+
+  factory CorrectionSnapshot.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..keys({'formId', 'formVersion', 'collectedAt', 'data'});
+    return CorrectionSnapshot._(
+      reader.text('formId'),
+      reader.version('formVersion'),
+      reader.timestamp('collectedAt'),
+      reader.object('data'),
+    );
+  }
+}
+
+enum ServerCommandAction { deleteSubmission, returnToDraft }
+
+/// A bounded command addressed to one specific accepted record revision.
+final class ServerCommand {
+  final JsonObject _json;
+  final String commandId;
+  final String clientId;
+  final String submissionId;
+  final int expectedRevision;
+  final String issuedAt;
+  final ServerCommandAction action;
+  final String? reason;
+  final List<String> fields;
+  final String? dueAt;
+  final CorrectionSnapshot? snapshot;
+
+  ServerCommand._(
+    this._json,
+    this.commandId,
+    this.clientId,
+    this.submissionId,
+    this.expectedRevision,
+    this.issuedAt,
+    this.action, {
+    this.reason,
+    this.fields = const [],
+    this.dueAt,
+    this.snapshot,
+  });
+
+  factory ServerCommand.fromJson(Object? value) {
+    final reader = _Reader(value);
+    const common = {
+      'commandId',
+      'clientId',
+      'submissionId',
+      'expectedRevision',
+      'issuedAt',
+      'action',
+    };
+    final commandId = reader.uuid('commandId');
+    final clientId = reader.uuid('clientId');
+    final submissionId = reader.text('submissionId');
+    final revision = reader.version('expectedRevision');
+    final issuedAt = reader.timestamp('issuedAt');
+    switch (reader.json['action']) {
+      case 'delete_submission':
+        reader.keys(common);
+        return ServerCommand._(
+          reader.json,
+          commandId,
+          clientId,
+          submissionId,
+          revision,
+          issuedAt,
+          ServerCommandAction.deleteSubmission,
+        );
+      case 'return_to_draft':
+        reader.keys({...common, 'reason'}, {'fields', 'dueAt', 'snapshot'});
+        final fields = <String>[];
+        if (reader.json.containsKey('fields')) {
+          for (final field in reader.list('fields', max: 200)) {
+            if (field is! String || !_pointerPattern.hasMatch(field)) {
+              throw const FormatException(
+                'Invalid correction field JSON Pointer',
+              );
+            }
+            fields.add(field);
+          }
+        }
+        return ServerCommand._(
+          reader.json,
+          commandId,
+          clientId,
+          submissionId,
+          revision,
+          issuedAt,
+          ServerCommandAction.returnToDraft,
+          reason: reader.text('reason', maxLength: 4096),
+          fields: List.unmodifiable(fields),
+          dueAt: reader.json.containsKey('dueAt')
+              ? reader.timestamp('dueAt')
+              : null,
+          snapshot: reader.json.containsKey('snapshot')
+              ? CorrectionSnapshot.fromJson(reader.json['snapshot'])
+              : null,
+        );
+      default:
+        throw const FormatException('Unsupported server command');
+    }
+  }
+
+  JsonObject toJson() => _json;
+}
+
+final class CommandBatch {
+  final List<ServerCommand> commands;
+
+  CommandBatch._(this.commands);
+
+  factory CommandBatch.fromJson(Object? value) {
+    final reader = _Reader(value)..message('command_batch', {'commands'});
+    final commands =
+        reader.list('commands').map(ServerCommand.fromJson).toList();
+    if (commands.map((command) => command.commandId).toSet().length !=
+        commands.length) {
+      throw const FormatException('Duplicate command in batch');
+    }
+    return CommandBatch._(List.unmodifiable(commands));
+  }
+
+  JsonObject toJson() => {
+        'type': 'command_batch',
+        'protocolVersion': protocolVersion,
+        'commands': commands.map((command) => command.toJson()).toList(),
+      };
+}
+
+enum CommandReceiptStatus { applied, alreadyApplied, deferred, rejected }
+
+final class CommandReceipt {
+  final JsonObject _json;
+  final String commandId;
+  final CommandReceiptStatus status;
+  final String? code;
+  final String? message;
+
+  CommandReceipt._(
+    this._json,
+    this.commandId,
+    this.status, {
+    this.code,
+    this.message,
+  });
+
+  factory CommandReceipt.fromJson(Object? value) {
+    final reader = _Reader(value);
+    final commandId = reader.uuid('commandId');
+    switch (reader.json['status']) {
+      case 'applied':
+      case 'already_applied':
+        reader.keys({'commandId', 'status'});
+        return CommandReceipt._(
+          reader.json,
+          commandId,
+          reader.json['status'] == 'applied'
+              ? CommandReceiptStatus.applied
+              : CommandReceiptStatus.alreadyApplied,
+        );
+      case 'deferred':
+      case 'rejected':
+        reader.keys({'commandId', 'status', 'code'}, {'message'});
+        return CommandReceipt._(
+          reader.json,
+          commandId,
+          reader.json['status'] == 'deferred'
+              ? CommandReceiptStatus.deferred
+              : CommandReceiptStatus.rejected,
+          code: reader.text('code', maxLength: 128),
+          message: reader.json.containsKey('message')
+              ? reader.text('message', maxLength: 4096)
+              : null,
+        );
+      default:
+        throw const FormatException('Unsupported command receipt status');
+    }
+  }
+
+  JsonObject toJson() => _json;
+}
+
+final class CommandReceipts {
+  final List<CommandReceipt> results;
+
+  CommandReceipts._(this.results);
+
+  factory CommandReceipts.fromJson(Object? value) {
+    final reader = _Reader(value)..message('command_receipts', {'results'});
+    final results =
+        reader.list('results').map(CommandReceipt.fromJson).toList();
+    if (results.map((item) => item.commandId).toSet().length !=
+        results.length) {
+      throw const FormatException('Duplicate command receipt');
+    }
+    return CommandReceipts._(List.unmodifiable(results));
+  }
+
+  JsonObject toJson() => {
+        'type': 'command_receipts',
+        'protocolVersion': protocolVersion,
+        'results': results.map((item) => item.toJson()).toList(),
+      };
+}

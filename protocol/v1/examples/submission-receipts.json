@@ -1,0 +1,23 @@
+{
+  "type": "submission_receipts",
+  "protocolVersion": "1.0",
+  "results": [
+    {
+      "operationId": "00000011-1111-4111-8111-000000000011",
+      "clientId": "00000002-1111-4111-8111-000000000002",
+      "status": "rejected",
+      "error": {
+        "code": "review_required",
+        "message": "Confirm employee identifier.",
+        "retryable": false
+      }
+    },
+    {
+      "operationId": "00000010-1111-4111-8111-000000000010",
+      "clientId": "00000001-1111-4111-8111-000000000001",
+      "status": "already_accepted",
+      "submissionId": "demo-record-001",
+      "revision": 1
+    }
+  ]
+}

@@ -8,5 +8,5 @@ coverage/
 *.iml
 .env
 .env.*
-
 .venv/
+**/pubspec.lock

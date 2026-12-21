@@ -1,0 +1,33 @@
+{
+  "type": "form_definition",
+  "protocolVersion": "1.0",
+  "formId": "attendance-demo",
+  "version": 1,
+  "title": "Fictional employee attendance",
+  "dataSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "employeeId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "attendance": {
+        "type": "string",
+        "enum": [
+          "present",
+          "absent"
+        ]
+      }
+    },
+    "required": [
+      "employeeId",
+      "attendance"
+    ],
+    "additionalProperties": false
+  },
+  "uiSchema": {
+    "layout": "compact"
+  },
+  "retention": "purge_after_ack"
+}
