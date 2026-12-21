@@ -104,6 +104,7 @@ final class DiskTestStore implements SubmissionQueuePersistence {
           Future<T> Function(SubmissionQueueTransaction) action) =>
       locks.transaction.run(() async {
         final data = <String, QueuedSubmission>{};
+        final drafts = <String, SubmissionDraft>{};
         if (await file.exists()) {
           final json = jsonDecode(await file.readAsString()) as JsonObject;
           if (jsonEncode(json['scope']) != jsonEncode(_scopeJson)) {
@@ -113,15 +114,25 @@ final class DiskTestStore implements SubmissionQueuePersistence {
             final entry = QueuedSubmission.fromJson(raw as JsonObject);
             data[entry.upload.operationId] = entry;
           }
+          for (final raw in (json['drafts'] ?? []) as List<Object?>) {
+            final draft = SubmissionDraft.fromJson(raw as JsonObject);
+            if (drafts.containsKey(draft.operationId) ||
+                drafts.values
+                    .any((other) => other.clientId == draft.clientId)) {
+              throw StateError('Duplicate draft');
+            }
+            drafts[draft.operationId] = draft;
+          }
         }
-        final tx = DiskTransaction(data);
+        final tx = DiskTransaction(data, drafts);
         final result = await action(tx);
         if (tx.dirty) {
           final temp = File('${file.path}.tmp');
           await temp.writeAsString(
               jsonEncode({
                 'scope': _scopeJson,
-                'entries': data.values.map((entry) => entry.toJson()).toList()
+                'entries': data.values.map((entry) => entry.toJson()).toList(),
+                'drafts': drafts.values.map((draft) => draft.toJson()).toList()
               }),
               flush: true);
           if (failBeforeCommit) {
@@ -147,8 +158,51 @@ final class DiskTestStore implements SubmissionQueuePersistence {
 
 final class DiskTransaction implements SubmissionQueueTransaction {
   final Map<String, QueuedSubmission> entries;
+  final Map<String, SubmissionDraft> drafts;
   bool dirty = false;
-  DiskTransaction(this.entries);
+  DiskTransaction(this.entries, this.drafts);
+
+  @override
+  Future<SubmissionDraft?> findDraft(String operationId) async =>
+      drafts[operationId];
+
+  @override
+  Future<SubmissionDraft?> findDraftForClient(String clientId) async {
+    final matches = drafts.values.where((draft) => draft.clientId == clientId);
+    return matches.isEmpty ? null : matches.single;
+  }
+
+  @override
+  Future<List<SubmissionDraft>> readDrafts(int limit,
+      {String? afterOperationId, String? formId}) async {
+    final sorted = drafts.values
+        .where((draft) =>
+            (formId == null || draft.formId == formId) &&
+            (afterOperationId == null ||
+                draft.operationId.compareTo(afterOperationId) > 0))
+        .toList()
+      ..sort((a, b) => a.operationId.compareTo(b.operationId));
+    return sorted.take(limit).toList();
+  }
+
+  @override
+  Future<void> putDraft(SubmissionDraft draft) async {
+    final current = await findDraftForClient(draft.clientId);
+    if (current != null && current.operationId != draft.operationId) {
+      throw StateError('A draft already exists');
+    }
+    if (entries.containsKey(draft.operationId)) {
+      throw StateError('Operation already queued');
+    }
+    drafts[draft.operationId] = draft;
+    dirty = true;
+  }
+
+  @override
+  Future<void> deleteDraft(String operationId) async {
+    drafts.remove(operationId);
+    dirty = true;
+  }
 
   @override
   Future<QueuedSubmission?> findOperation(String operationId) async =>
@@ -244,6 +298,184 @@ void main() {
   Future<SubmissionSyncResult> sync(Transport transport) =>
       SubmissionSyncCoordinator(outbox: outbox, transport: transport)
           .syncOnce();
+
+  test(
+      'generated draft IDs and edits survive reopen and never upload prematurely',
+      () async {
+    final data = <String, Object?>{
+      'attendance': ['present']
+    };
+    final draft =
+        await outbox.createDraft(formId: 'demo', formVersion: 1, data: data);
+    final uuid4 = RegExp(
+        r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+    expect(draft.clientId, matches(uuid4));
+    expect(draft.operationId, matches(uuid4));
+    expect(draft.clientId, isNot(draft.operationId));
+    (data['attendance'] as List).clear();
+    outbox = reopen();
+    final restored = (await outbox.findDraft(draft.operationId))!;
+    expect(restored.data, {
+      'attendance': ['present']
+    });
+    final saved = await outbox.saveDraft(restored, {'attendance': 'absent'});
+    expect(saved.editVersion, 2);
+    expect(saved.clientId, draft.clientId);
+    expect(saved.operationId, draft.operationId);
+    expect(await outbox.nextPendingAttemptAt(), isNull);
+    final transport =
+        Transport(scope, (_) => throw StateError('Draft must not upload'));
+    expect((await sync(transport)).status, SubmissionSyncStatus.idle);
+    expect(transport.calls, 0);
+    await expectLater(outbox.saveDraft(restored, {}), throwsStateError);
+    await expectLater(outbox.submitDraft(restored), throwsStateError);
+    await expectLater(outbox.discardDraft(restored), throwsStateError);
+    outbox = reopen();
+    expect(
+        (await outbox.findDraft(draft.operationId))?.toJson(), saved.toJson());
+  });
+
+  test(
+      'draft promotion recovers rollback or ambiguous commit without duplicates',
+      () async {
+    final draft = await outbox.createDraft(
+        formId: 'demo', formVersion: 1, data: {'attendance': 'present'});
+    store.failBeforeCommit = true;
+    await expectLater(
+        outbox.submitDraft(draft), throwsA(isA<FileSystemException>()));
+    outbox = reopen();
+    expect(await outbox.findOperation(draft.operationId), isNull);
+    expect(await outbox.findDraft(draft.operationId), isNotNull);
+    store.loseCommitConfirmation = true;
+    await expectLater(
+        outbox.submitDraft(draft), throwsA(isA<FileSystemException>()));
+    outbox = reopen();
+    expect(await outbox.findDraft(draft.operationId), isNull);
+    expect((await outbox.submitDraft(draft)).upload.data, draft.data);
+    await expectLater(outbox.saveDraft(draft, {}), throwsStateError);
+    final transport = Transport(scope, (batch) {
+      expect(batch.submissions.single.operationId, draft.operationId);
+      return reply(batch.submissions.map(accept));
+    });
+    expect((await sync(transport)).acceptedCount, 1);
+    expect((await outbox.submitDraft(draft)).state,
+        QueuedSubmissionState.accepted);
+    expect((await sync(transport)).status, SubmissionSyncStatus.idle);
+  });
+
+  test(
+      'correction and rejected replacement retain logical identity and receipt history',
+      () async {
+    final initial = await outbox.createDraft(formId: 'demo', formVersion: 1);
+    await outbox.submitDraft(initial);
+    await sync(
+        Transport(scope, (batch) => reply(batch.submissions.map(accept))));
+    final command =
+        Correction.fromJson({'commandId': uuid(98), 'baseRevision': 1});
+    final correction = await outbox.createCorrectionDraft(initial.clientId,
+        correction: command);
+    expect(correction.clientId, initial.clientId);
+    expect(correction.operationId, isNot(initial.operationId));
+    await expectLater(
+        outbox.createCorrectionDraft(initial.clientId, correction: command),
+        throwsStateError);
+    await expectLater(
+        outbox.enqueue(SubmissionUpload.fromJson({
+          'clientId': initial.clientId,
+          'operationId': uuid(99),
+          'formId': initial.formId,
+          'formVersion': 1,
+          'collectedAt': initial.collectedAt,
+          'data': <String, Object?>{},
+          'correction': command.toJson()
+        })),
+        throwsStateError);
+    final edited = await outbox.saveDraft(correction, {'attendance': 'absent'});
+    await outbox.submitDraft(edited);
+    expect((await outbox.findOperation(initial.operationId))?.receipt?.revision,
+        1);
+    await sync(Transport(
+        scope,
+        (batch) =>
+            reply([reject(batch.submissions.single, retryable: false)])));
+    final replacement = await outbox.createReplacementDraft(edited.operationId);
+    expect(replacement.clientId, initial.clientId);
+    expect(replacement.operationId, isNot(edited.operationId));
+    expect(replacement.correction?.toJson(), command.toJson());
+    await outbox.submitDraft(replacement);
+    expect(
+        (await outbox.findOperation(edited.operationId))?.isCurrent, isFalse);
+    expect(
+        (await sync(Transport(
+                scope, (batch) => reply(batch.submissions.map(accept)))))
+            .acceptedCount,
+        1);
+    expect(
+        (await outbox.findOperation(replacement.operationId))
+            ?.receipt
+            ?.revision,
+        2);
+    await expectLater(
+        outbox.createCorrectionDraft(initial.clientId, correction: command),
+        throwsStateError);
+  });
+
+  test('two editors cannot save against the same draft version', () async {
+    final draft = await outbox.createDraft(formId: 'demo', formVersion: 1);
+    final other = PersistentSubmissionOutbox(
+        persistence: DiskTestStore(scope, file, store.locks));
+    final first = outbox.saveDraft(draft, {'attendance': 'present'});
+    final second = other.saveDraft(draft, {'attendance': 'absent'});
+    final rejected = expectLater(second, throwsStateError);
+    final saved = await first;
+    await rejected;
+    expect((await other.findDraft(draft.operationId))?.data, saved.data);
+  });
+
+  test('listing, discarding and scope isolation', () async {
+    final first = await outbox.createDraft(formId: 'a', formVersion: 1);
+    await outbox.createDraft(formId: 'a', formVersion: 1);
+    await outbox.createDraft(formId: 'b', formVersion: 2);
+    final page = await outbox.listDrafts(formId: 'a', limit: 1);
+    final next = await outbox.listDrafts(
+        formId: 'a', limit: 1, afterOperationId: page.single.operationId);
+    expect(next.single.operationId, isNot(page.single.operationId));
+    expect(
+        await outbox.listDrafts(
+            formId: 'a', afterOperationId: next.single.operationId),
+        isEmpty);
+    final foreign = SyncScope(
+        backendId: 'other',
+        organizationId: scope.organizationId,
+        principalId: scope.principalId,
+        installationId: scope.installationId);
+    final wrong =
+        PersistentSubmissionOutbox(persistence: DiskTestStore(foreign, file));
+    await expectLater(wrong.listDrafts(), throwsStateError);
+    await outbox.discardDraft(first);
+    outbox = reopen();
+    expect(await outbox.findDraft(first.operationId), isNull);
+    expect(await outbox.listDrafts(), hasLength(2));
+    expect(await outbox.nextPendingAttemptAt(), isNull);
+  });
+
+  test('colliding IDs and invalid JSON cannot overwrite existing drafts',
+      () async {
+    final draft = await outbox.createDraft(formId: 'demo', formVersion: 1);
+    var calls = 0;
+    final colliding = PersistentSubmissionOutbox(
+        persistence: store,
+        generateId: () => calls++ == 0 ? uuid(100) : draft.operationId);
+    await expectLater(colliding.createDraft(formId: 'demo', formVersion: 1),
+        throwsStateError);
+    await expectLater(outbox.saveDraft(draft, {'invalid': double.nan}),
+        throwsFormatException);
+    final json = draft.toJson()..['editVersion'] = 0;
+    expect(() => SubmissionDraft.fromJson(json), throwsFormatException);
+    expect(await outbox.listDrafts(), hasLength(1));
+    expect(
+        (await outbox.findDraft(draft.operationId))?.toJson(), draft.toJson());
+  });
 
   test('retry delay doubles, caps, honors server hint and bounds jitter', () {
     expect(policy.delayForAttempt(1).inSeconds, 5);

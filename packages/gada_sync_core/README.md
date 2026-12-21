@@ -12,6 +12,17 @@ final result = receipts.reconcile(batch);
 // Keep result.unacknowledgedOperationIds queued.
 ```
 
+## Collect and save drafts offline
+
+```dart
+final outbox = PersistentSubmissionOutbox(persistence: persistence);
+var draft = await outbox.createDraft(formId: 'demo-attendance', formVersion: 1);
+draft = await outbox.saveDraft(draft, {'attendance': 'present'});
+await outbox.submitDraft(draft);
+```
+
+The SDK reserves stable identifiers, persists edits and promotes a draft to the queue atomically. Restore saved drafts by operation ID or list them by form. Each deliberate correction or failed-record replacement gets a new operation ID while retaining the logical client ID. See the [draft lifecycle and storage contract](../../docs/PERSISTENT_OUTBOX.md#create-edit-and-submit-drafts).
+
 ## Submit queued records through a coordinator
 
 Supply a `SubmissionOutbox` and `SubmissionUploadTransport` bound to the same `SyncScope`. The core is independent of Flutter, storage engines and HTTP clients.
