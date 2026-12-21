@@ -252,10 +252,17 @@ final class SubmissionBatch {
 
   factory SubmissionBatch.fromJson(Object? value) {
     final reader = _Reader(value)..message('submission_batch', {'submissions'});
-    final submissions = reader
-        .list('submissions', min: 1)
-        .map(SubmissionUpload.fromJson)
-        .toList();
+    return SubmissionBatch.fromSubmissions(
+      reader.list('submissions', min: 1).map(SubmissionUpload.fromJson),
+    );
+  }
+
+  /// Construct a batch from already validated, immutable queued operations.
+  factory SubmissionBatch.fromSubmissions(Iterable<SubmissionUpload> items) {
+    final submissions = items.take(maxBatchSize + 1).toList();
+    if (submissions.isEmpty || submissions.length > maxBatchSize) {
+      throw const FormatException('Invalid submission batch size');
+    }
     if (submissions.map((item) => item.operationId).toSet().length !=
             submissions.length ||
         submissions.map((item) => item.clientId).toSet().length !=

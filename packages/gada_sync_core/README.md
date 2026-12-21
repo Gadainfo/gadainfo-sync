@@ -1,6 +1,6 @@
 # gada_sync_core
 
-Pure Dart models and receipt reconciliation for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in pre-release development. Durable storage, transport orchestration, full response-schema validation and command execution are upcoming work.
+Pure Dart protocol models, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Durable storage, concrete HTTP transports, full response-schema validation and command execution are upcoming work.
 
 ```dart
 import 'package:gada_sync_core/gada_sync_core.dart';
@@ -12,4 +12,23 @@ final result = receipts.reconcile(batch);
 // Keep result.unacknowledgedOperationIds queued.
 ```
 
-Run `dart pub get`, `dart analyze`, `dart test` from this directory.
+## Submit queued records through a coordinator
+
+Supply a `SubmissionOutbox` and `SubmissionUploadTransport` bound to the same `SyncScope`. The core is independent of Flutter, storage engines and HTTP clients.
+
+```dart
+final coordinator = SubmissionSyncCoordinator(
+  outbox: outbox,
+  transport: transport,
+  batchSize: 100,
+);
+final result = await coordinator.syncOnce();
+if (result.status == SubmissionSyncStatus.completed) {
+  // These receipt counts are confirmed by the store's atomic transaction.
+  print('Accepted: ${result.acceptedCount}');
+}
+```
+
+Each pass processes one bounded batch. Concurrent calls on the same coordinator share a future. Storage adapters must serialize upload sessions per scope, persist receipts atomically and hold no database write transaction during network I/O. Transport adapters must enforce the deadline and bind credentials to the selected scope. Queue selection and scheduling determine when remaining or retryable work becomes eligible for another pass.
+
+See [the storage and transport contract](../../docs/SUBMISSION_SYNC.md) for the detailed adapter requirements and failure handling. Run `dart pub get`, `dart analyze`, `dart test` from this directory.
