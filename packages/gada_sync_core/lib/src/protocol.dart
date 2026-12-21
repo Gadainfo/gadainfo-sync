@@ -82,6 +82,14 @@ class _Reader {
     return value.toInt();
   }
 
+  int count(String key) {
+    final value = json[key];
+    if (value is! num || value < 0 || value > _maxVersion || value % 1 != 0) {
+      throw FormatException('Invalid $key');
+    }
+    return value.toInt();
+  }
+
   String timestamp(String key) {
     final value = text(key, maxLength: 256);
     final parsed = DateTime.tryParse(value);
@@ -123,6 +131,43 @@ class _Reader {
   }
 }
 
+enum DatasetSelection { single, multiple }
+
+/// Binds a response location to an immutable reference dataset version. The
+/// response stores item IDs, with labels and additional metadata in the dataset.
+final class DatasetBinding {
+  final String path;
+  final String datasetId;
+  final int version;
+  final DatasetSelection selection;
+
+  DatasetBinding._(this.path, this.datasetId, this.version, this.selection);
+
+  factory DatasetBinding.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..keys({'path', 'datasetId', 'version', 'selection'});
+    final path = reader.text('path', maxLength: 4096);
+    if (!_pointerPattern.hasMatch(path)) {
+      throw const FormatException('Invalid dataset binding path');
+    }
+    return DatasetBinding._(
+        path,
+        reader.text('datasetId'),
+        reader.version('version'),
+        DatasetSelection.values.firstWhere(
+            (item) => item.name == reader.json['selection'],
+            orElse: () =>
+                throw const FormatException('Invalid dataset selection type')));
+  }
+
+  JsonObject toJson() => {
+        'path': path,
+        'datasetId': datasetId,
+        'version': version,
+        'selection': selection.name
+      };
+}
+
 /// Versioned definition of an application's JSON response and UI metadata.
 final class FormDefinition {
   final JsonObject _json;
@@ -132,6 +177,7 @@ final class FormDefinition {
   final JsonObject dataSchema;
   final JsonObject? uiSchema;
   final bool purgeAfterAcknowledgement;
+  final List<DatasetBinding> datasetBindings;
 
   FormDefinition._(
     this._json,
@@ -141,6 +187,7 @@ final class FormDefinition {
     this.dataSchema,
     this.uiSchema,
     this.purgeAfterAcknowledgement,
+    this.datasetBindings,
   );
 
   factory FormDefinition.fromJson(Object? value) {
@@ -148,7 +195,7 @@ final class FormDefinition {
     reader.message(
       'form_definition',
       {'formId', 'version', 'title', 'dataSchema', 'retention'},
-      {'uiSchema'},
+      {'uiSchema', 'datasetBindings'},
     );
     final schema = reader.object('dataSchema');
     if (schema[r'$schema'] != jsonSchemaDialect || schema['type'] != 'object') {
@@ -160,6 +207,13 @@ final class FormDefinition {
     if (retention != 'retain' && retention != 'purge_after_ack') {
       throw const FormatException('Invalid form retention policy');
     }
+    final bindings = reader.json.containsKey('datasetBindings')
+        ? reader.list('datasetBindings').map(DatasetBinding.fromJson).toList()
+        : <DatasetBinding>[];
+    if (bindings.map((binding) => binding.path).toSet().length !=
+        bindings.length) {
+      throw const FormatException('Duplicate dataset binding path');
+    }
     return FormDefinition._(
       reader.json,
       reader.text('formId'),
@@ -168,6 +222,7 @@ final class FormDefinition {
       schema,
       reader.json.containsKey('uiSchema') ? reader.object('uiSchema') : null,
       retention == 'purge_after_ack',
+      List.unmodifiable(bindings),
     );
   }
 
@@ -244,6 +299,170 @@ final class FormChangePage {
         'nextCursor': nextCursor,
         'hasMore': hasMore,
         'changes': changes.map((change) => change.toJson()).toList(),
+      };
+}
+
+/// Metadata for an immutable version, including its expected total item count.
+final class DatasetManifest {
+  final String datasetId;
+  final int version;
+  final String title;
+  final int itemCount;
+
+  DatasetManifest._(this.datasetId, this.version, this.title, this.itemCount);
+
+  factory DatasetManifest.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..keys({'datasetId', 'version', 'title', 'itemCount'});
+    return DatasetManifest._(
+        reader.text('datasetId'),
+        reader.version('version'),
+        reader.text('title', maxLength: 512),
+        reader.count('itemCount'));
+  }
+
+  JsonObject toJson() => {
+        'datasetId': datasetId,
+        'version': version,
+        'title': title,
+        'itemCount': itemCount
+      };
+}
+
+enum DatasetAvailability { available, archived, deleted, revoked }
+
+final class DatasetChange {
+  final String datasetId;
+  final DatasetAvailability availability;
+  final DatasetManifest? manifest;
+
+  DatasetChange._(this.datasetId, this.availability, this.manifest);
+
+  factory DatasetChange.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..keys({'datasetId', 'availability'}, {'manifest'});
+    final id = reader.text('datasetId');
+    final status = DatasetAvailability.values.firstWhere(
+        (item) => item.name == reader.json['availability'],
+        orElse: () =>
+            throw const FormatException('Invalid dataset availability'));
+    final manifest = reader.json.containsKey('manifest')
+        ? DatasetManifest.fromJson(reader.json['manifest'])
+        : null;
+    if ((status == DatasetAvailability.available) != (manifest != null) ||
+        (manifest != null && manifest.datasetId != id)) {
+      throw const FormatException('Dataset change and manifest disagree');
+    }
+    return DatasetChange._(id, status, manifest);
+  }
+
+  JsonObject toJson() => {
+        'datasetId': datasetId,
+        'availability': availability.name,
+        if (manifest != null) 'manifest': manifest!.toJson()
+      };
+}
+
+final class DatasetChangePage {
+  final String? fromCursor;
+  final String nextCursor;
+  final bool hasMore;
+  final List<DatasetChange> changes;
+
+  DatasetChangePage._(
+      this.fromCursor, this.nextCursor, this.hasMore, this.changes);
+
+  factory DatasetChangePage.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..message('dataset_changes',
+          {'fromCursor', 'nextCursor', 'hasMore', 'changes'});
+    final from = reader.json['fromCursor'] == null
+        ? null
+        : reader.text('fromCursor', maxLength: 2048);
+    final next = reader.text('nextCursor', maxLength: 2048);
+    final more = reader.boolean('hasMore');
+    final changes = reader.list('changes').map(DatasetChange.fromJson).toList();
+    if (next == from && (more || changes.isNotEmpty)) {
+      throw const FormatException(
+          'Dataset change page must advance its cursor');
+    }
+    return DatasetChangePage._(from, next, more, List.unmodifiable(changes));
+  }
+
+  JsonObject toJson() => {
+        'type': 'dataset_changes',
+        'protocolVersion': protocolVersion,
+        'fromCursor': fromCursor,
+        'nextCursor': nextCursor,
+        'hasMore': hasMore,
+        'changes': changes.map((change) => change.toJson()).toList()
+      };
+}
+
+/// One stable reference item in a dataset version. Attributes are ordinary
+/// JSON metadata, separate from the stable ID submitted in a response.
+final class DatasetItem {
+  final JsonObject _json;
+  final String itemId;
+  final String label;
+  final JsonObject? attributes;
+
+  DatasetItem._(this._json, this.itemId, this.label, this.attributes);
+
+  factory DatasetItem.fromJson(Object? value) {
+    final reader = _Reader(value)..keys({'itemId', 'label'}, {'attributes'});
+    return DatasetItem._(
+        reader.json,
+        reader.text('itemId'),
+        reader.text('label', maxLength: 512),
+        reader.json.containsKey('attributes')
+            ? reader.object('attributes')
+            : null);
+  }
+
+  JsonObject toJson() => _json;
+}
+
+/// One bounded page for an exact dataset version. A null next cursor denotes
+/// the terminal page, which must agree with the manifest's total item count.
+final class DatasetItemPage {
+  final String datasetId;
+  final int version;
+  final String? fromCursor;
+  final String? nextCursor;
+  final List<DatasetItem> items;
+
+  DatasetItemPage._(this.datasetId, this.version, this.fromCursor,
+      this.nextCursor, this.items);
+
+  factory DatasetItemPage.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..message('dataset_items',
+          {'datasetId', 'version', 'fromCursor', 'nextCursor', 'items'});
+    final from = reader.json['fromCursor'] == null
+        ? null
+        : reader.text('fromCursor', maxLength: 2048);
+    final next = reader.json['nextCursor'] == null
+        ? null
+        : reader.text('nextCursor', maxLength: 2048);
+    final items = reader.list('items').map(DatasetItem.fromJson).toList();
+    if (items.map((item) => item.itemId).toSet().length != items.length ||
+        (next != null && (next == from || items.isEmpty))) {
+      throw const FormatException(
+          'Dataset item page contains duplicate IDs or cannot advance');
+    }
+    return DatasetItemPage._(reader.text('datasetId'),
+        reader.version('version'), from, next, List.unmodifiable(items));
+  }
+
+  JsonObject toJson() => {
+        'type': 'dataset_items',
+        'protocolVersion': protocolVersion,
+        'datasetId': datasetId,
+        'version': version,
+        'fromCursor': fromCursor,
+        'nextCursor': nextCursor,
+        'items': items.map((item) => item.toJson()).toList()
       };
 }
 

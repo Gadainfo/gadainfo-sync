@@ -20,6 +20,12 @@
     },
     {
       "$ref": "#/$defs/form_changes"
+    },
+    {
+      "$ref": "#/$defs/dataset_changes"
+    },
+    {
+      "$ref": "#/$defs/dataset_items"
     }
   ],
   "$defs": {
@@ -111,6 +117,13 @@
             "retain",
             "purge_after_ack"
           ]
+        },
+        "datasetBindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dataset_binding"
+          },
+          "maxItems": 500
         }
       },
       "required": [
@@ -593,6 +606,227 @@
         "nextCursor",
         "hasMore",
         "changes"
+      ],
+      "additionalProperties": false
+    },
+    "dataset_binding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(/([^~/]|~[01])*)+$"
+        },
+        "datasetId": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "selection": {
+          "enum": [
+            "single",
+            "multiple"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "datasetId",
+        "version",
+        "selection"
+      ],
+      "additionalProperties": false
+    },
+    "dataset_manifest": {
+      "type": "object",
+      "properties": {
+        "datasetId": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "\\S"
+        },
+        "itemCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "datasetId",
+        "version",
+        "title",
+        "itemCount"
+      ],
+      "additionalProperties": false
+    },
+    "dataset_change": {
+      "type": "object",
+      "properties": {
+        "datasetId": {
+          "$ref": "#/$defs/id"
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "archived",
+            "deleted",
+            "revoked"
+          ]
+        },
+        "manifest": {
+          "$ref": "#/$defs/dataset_manifest"
+        }
+      },
+      "required": [
+        "datasetId",
+        "availability"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "availability": {
+            "const": "available"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "manifest"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "manifest"
+          ]
+        }
+      }
+    },
+    "dataset_changes": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "dataset_changes"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "fromCursor": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/cursor"
+            }
+          ]
+        },
+        "nextCursor": {
+          "$ref": "#/$defs/cursor"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dataset_change"
+          },
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "fromCursor",
+        "nextCursor",
+        "hasMore",
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "dataset_item": {
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "\\S"
+        },
+        "attributes": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "itemId",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "dataset_items": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "dataset_items"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "datasetId": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "fromCursor": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/cursor"
+            }
+          ]
+        },
+        "nextCursor": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/cursor"
+            }
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dataset_item"
+          },
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "datasetId",
+        "version",
+        "fromCursor",
+        "nextCursor",
+        "items"
       ],
       "additionalProperties": false
     }

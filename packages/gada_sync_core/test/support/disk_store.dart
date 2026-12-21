@@ -106,6 +106,10 @@ final class DiskTestStore implements SubmissionQueuePersistence {
         final forms = <(String, int), FormDefinition>{};
         final availability = <String, FormAvailability>{};
         String? cursor;
+        final datasets = <(String, int), CachedDatasetVersion>{};
+        final datasetItems = <(String, int, String), DatasetItem>{};
+        final datasetAvailability = <String, DatasetAvailability>{};
+        String? datasetCursor;
 
         if (await file.exists()) {
           final json = jsonDecode(await file.readAsString()) as JsonObject;
@@ -136,8 +140,34 @@ final class DiskTestStore implements SubmissionQueuePersistence {
                 FormAvailability.values.byName(entry.value as String);
           }
           cursor = json['formCursor'] as String?;
+          for (final raw in (json['datasets'] ?? []) as List<Object?>) {
+            final cached = CachedDatasetVersion.fromJson(raw as JsonObject);
+            datasets[(cached.manifest.datasetId, cached.manifest.version)] =
+                cached;
+          }
+          for (final raw in (json['datasetItems'] ?? []) as List<Object?>) {
+            final item = raw as JsonObject;
+            final row = DatasetItem.fromJson(item['item']);
+            final key = (
+              item['datasetId'] as String,
+              item['version'] as int,
+              row.itemId
+            );
+            if (datasetItems.containsKey(key)) {
+              throw StateError('Duplicate dataset row');
+            }
+            datasetItems[key] = row;
+          }
+          for (final entry in ((json['datasetAvailability'] ??
+                  <String, Object?>{}) as JsonObject)
+              .entries) {
+            datasetAvailability[entry.key] =
+                DatasetAvailability.values.byName(entry.value as String);
+          }
+          datasetCursor = json['datasetCursor'] as String?;
         }
-        final tx = DiskTransaction(data, drafts, forms, availability, cursor);
+        final tx = DiskTransaction(data, drafts, forms, availability, cursor,
+            datasets, datasetItems, datasetAvailability, datasetCursor);
         final result = await action(tx);
         if (tx.dirty) {
           final temp = File('${file.path}.tmp');
@@ -149,7 +179,19 @@ final class DiskTestStore implements SubmissionQueuePersistence {
                 'forms': forms.values.map((form) => form.toJson()).toList(),
                 'availability':
                     availability.map((id, value) => MapEntry(id, value.name)),
-                'formCursor': tx.formCursor
+                'formCursor': tx.formCursor,
+                'datasets':
+                    datasets.values.map((cached) => cached.toJson()).toList(),
+                'datasetItems': datasetItems.entries
+                    .map((entry) => {
+                          'datasetId': entry.key.$1,
+                          'version': entry.key.$2,
+                          'item': entry.value.toJson()
+                        })
+                    .toList(),
+                'datasetAvailability': datasetAvailability
+                    .map((id, value) => MapEntry(id, value.name)),
+                'datasetCursor': tx.datasetCursor
               }),
               flush: true);
           if (failBeforeCommit) {
@@ -179,9 +221,85 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   final Map<(String, int), FormDefinition> forms;
   final Map<String, FormAvailability> availability;
   String? formCursor;
+  final Map<(String, int), CachedDatasetVersion> datasets;
+  final Map<(String, int, String), DatasetItem> datasetItems;
+  final Map<String, DatasetAvailability> datasetAvailability;
+  String? datasetCursor;
   bool dirty = false;
-  DiskTransaction(this.entries, this.drafts, this.forms, this.availability,
-      this.formCursor);
+  DiskTransaction(
+      this.entries,
+      this.drafts,
+      this.forms,
+      this.availability,
+      this.formCursor,
+      this.datasets,
+      this.datasetItems,
+      this.datasetAvailability,
+      this.datasetCursor);
+
+  @override
+  Future<String?> readDatasetCursor() async => datasetCursor;
+
+  @override
+  Future<void> writeDatasetCursor(String cursor) async {
+    datasetCursor = cursor;
+    dirty = true;
+  }
+
+  @override
+  Future<DatasetAvailability?> findDatasetAvailability(
+          String datasetId) async =>
+      datasetAvailability[datasetId];
+
+  @override
+  Future<void> putDatasetAvailability(
+      String datasetId, DatasetAvailability status) async {
+    datasetAvailability[datasetId] = status;
+    dirty = true;
+  }
+
+  @override
+  Future<CachedDatasetVersion?> findDatasetVersion(
+          String datasetId, int version) async =>
+      datasets[(datasetId, version)];
+
+  @override
+  Future<void> putDatasetVersion(CachedDatasetVersion version) async {
+    datasets[(version.manifest.datasetId, version.manifest.version)] = version;
+    dirty = true;
+  }
+
+  @override
+  Future<DatasetItem?> findDatasetItem(
+          String datasetId, int version, String itemId) async =>
+      datasetItems[(datasetId, version, itemId)];
+
+  @override
+  Future<void> insertDatasetItem(
+      String datasetId, int version, DatasetItem item) async {
+    final key = (datasetId, version, item.itemId);
+    if (datasetItems.containsKey(key)) throw StateError('Duplicate item');
+    datasetItems[key] = item;
+    dirty = true;
+  }
+
+  @override
+  Future<List<DatasetItem>> searchDatasetItems(String datasetId, int version,
+      {required String query, required int limit, String? afterItemId}) async {
+    final matches = datasetItems.entries
+        .where((entry) {
+          final item = entry.value;
+          return entry.key.$1 == datasetId &&
+              entry.key.$2 == version &&
+              (afterItemId == null || item.itemId.compareTo(afterItemId) > 0) &&
+              (item.label.toLowerCase().contains(query) ||
+                  item.itemId.toLowerCase().contains(query));
+        })
+        .map((entry) => entry.value)
+        .toList()
+      ..sort((a, b) => a.itemId.compareTo(b.itemId));
+    return matches.take(limit).toList();
+  }
 
   @override
   Future<String?> readFormCursor() async => formCursor;
@@ -241,9 +359,16 @@ final class DiskTransaction implements SubmissionQueueTransaction {
 
   bool _formEligible(QueuedSubmission entry) {
     final status = availability[entry.upload.formId];
+    final form = forms[(entry.upload.formId, entry.upload.formVersion)];
     return (status == FormAvailability.available ||
             status == FormAvailability.archived) &&
-        forms.containsKey((entry.upload.formId, entry.upload.formVersion));
+        form != null &&
+        form.datasetBindings.every((binding) {
+          final availability = datasetAvailability[binding.datasetId];
+          return (availability == DatasetAvailability.available ||
+                  availability == DatasetAvailability.archived) &&
+              datasets[(binding.datasetId, binding.version)]?.complete == true;
+        });
   }
 
   @override
@@ -359,7 +484,9 @@ final class Transport implements SubmissionUploadTransport {
 }
 
 FormDefinition demoDefinition(String id,
-        {int version = 1, JsonObject schema = const {}}) =>
+        {int version = 1,
+        JsonObject schema = const {},
+        List<JsonObject> bindings = const []}) =>
     FormDefinition.fromJson({
       'type': 'form_definition',
       'protocolVersion': protocolVersion,
@@ -371,7 +498,8 @@ FormDefinition demoDefinition(String id,
         'type': 'object',
         ...schema
       },
-      'retention': 'retain'
+      'retention': 'retain',
+      if (bindings.isNotEmpty) 'datasetBindings': bindings,
     });
 
 JsonObject publishDefinition(FormDefinition definition) => {

@@ -14,4 +14,6 @@
 
 - Scoped incremental form catalog with durable opaque cursors, immutable historical definitions and archive, deletion and revocation states. New upload operations validate against their pinned Draft 2020-12 response schema with synchronous local reference resolution. The persistent adapter contract now includes definition cache and catalog state.
 
+- Scoped reference dataset manifests, resumable item pagination, stable IDs, immutable version retention, availability notices, offline search and membership validation for single and multiple selections against pinned dataset bindings. Queue eligibility also accounts for complete authorized dataset dependencies.
+
 The SDK remains in prerelease development. Production encrypted platform storage, lifecycle timers, command execution, cross-platform schema conformance, and backend adapters are planned work.

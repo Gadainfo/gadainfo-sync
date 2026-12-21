@@ -1,0 +1,19 @@
+{
+  "type": "dataset_changes",
+  "protocolVersion": "1.0",
+  "fromCursor": null,
+  "nextCursor": "catalog-1",
+  "hasMore": false,
+  "changes": [
+    {
+      "datasetId": "demo-roster",
+      "availability": "available",
+      "manifest": {
+        "datasetId": "demo-roster",
+        "version": 1,
+        "title": "Fictional roster",
+        "itemCount": 2
+      }
+    }
+  ]
+}
