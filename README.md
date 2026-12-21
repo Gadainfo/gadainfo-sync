@@ -1,7 +1,13 @@
 # GadaInfo Sync
 
-An open-source, JSON-first synchronization toolkit for offline data collection applications. The SDK downloads versioned form definitions and reference data, queues submissions for reliable upload, and processes narrowly scoped server commands. It can be used with GadaInfo or any backend implementing the protocol.
+An open-source, JSON-first synchronization toolkit for reliable offline data collection. It is designed to download versioned JSON form definitions and reference datasets, deliver submissions with verified receipts, and receive explicit server commands for submission review and local retention. Developers will be able to use it with GadaInfo or an independently operated backend that implements the protocol.
 
-The project is in early development. Follow [the roadmap](docs/ROADMAP.md) and review changes through pull requests.
+**Status: early prerelease development.** The planned first consumer is the GadaInfo Flutter application, followed by specialized collection apps such as feedback kiosks.
 
-Licensed under Apache-2.0. See [CONTRIBUTING.md](CONTRIBUTING.md) for participation.
+## Get involved
+
+- Read the [contribution guide](CONTRIBUTING.md) and [project governance](GOVERNANCE.md).
+- Explore the [open issues](https://github.com/Gadainfo/gadainfo-sync/issues), or ask a question in [Discussions](https://github.com/Gadainfo/gadainfo-sync/discussions).
+- Review our [maintenance practices](docs/MAINTAINING.md), [code of conduct](CODE_OF_CONDUCT.md) and [security policy](SECURITY.md).
+
+Licensed under [Apache-2.0](LICENSE).

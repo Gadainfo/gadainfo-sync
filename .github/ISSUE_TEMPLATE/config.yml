@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question or discuss an idea
+    url: https://github.com/Gadainfo/gadainfo-sync/discussions
+    about: Get help or discuss early feature ideas with the community.
+  - name: Report a security vulnerability privately
+    url: https://github.com/Gadainfo/gadainfo-sync/security/advisories/new
+    about: Report a suspected vulnerability directly to the maintainers.

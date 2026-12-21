@@ -1,0 +1,31 @@
+name: Feature or improvement
+description: Propose a focused SDK, protocol, documentation or usability improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case or problem
+      description: Who would benefit and what is difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired behavior
+      description: Describe the result you would like to achieve.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility and alternatives
+      description: If relevant, describe effects on existing clients, schemas or offline behavior.
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: Would you like to help implement this?
+      options:
+        - I would like to contribute
+        - I can help test or document it
+        - I am sharing an idea
