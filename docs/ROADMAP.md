@@ -28,7 +28,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Create a canonical protocol schema for versioned form definitions, submission batches, per-record receipts, server commands and command receipts. See `protocol/v1/sync.schema.json`.
 - [x] Add interoperable positive and negative JSON fixtures, schema validation and CI. The local `tools/check_protocol.py` check passed against six positive messages, five shared negative fixtures and additional invalid cases. CI workflow prepared for the first PR.
 - [x] Add pure Dart models and verify acknowledgment correlation, partial results, replay and command parsing. Static analysis and 19 Dart tests passed locally.
-- [ ] Review protocol boundaries with backend and Flutter maintainers, document compatibility rules, and merge first PR.
+- [x] Merge the [initial protocol PR #1](https://github.com/Gadainfo/gadainfo-sync/pull/1) after its required checks passed and the maintainer authorized merging.
+- [ ] Verify interoperability of the draft protocol with the real GadaInfo backend and Flutter adapters during integration.
 
 ## Phase 2 — Reliable Dart engine
 
