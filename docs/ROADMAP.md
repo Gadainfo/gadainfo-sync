@@ -28,20 +28,28 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Create a canonical protocol schema for versioned form definitions, submission batches, per-record receipts, server commands and command receipts. See `protocol/v1/sync.schema.json`.
 - [x] Add interoperable positive and negative JSON fixtures, schema validation and CI. The local `tools/check_protocol.py` check passed against six positive messages, five shared negative fixtures and additional invalid cases. CI workflow prepared for the first PR.
 - [x] Add pure Dart models and verify acknowledgment correlation, partial results, replay and command parsing. Static analysis and 19 Dart tests passed locally.
-- [ ] Review protocol boundaries with backend and Flutter maintainers, document compatibility rules, and merge first PR.
+- [x] Merge the [initial protocol PR #1](https://github.com/Gadainfo/gadainfo-sync/pull/1) after its required checks passed and the maintainer authorized merging.
+- [ ] Verify interoperability of the draft protocol with the real GadaInfo backend and Flutter adapters during integration.
 
 ## Phase 2 — Reliable Dart engine
 
-- [ ] Define storage and transport interfaces with explicit atomic transactions and account/device scopes.
-- [ ] Create and persist client record IDs and per-revision operation IDs before any network request.
-- [ ] Store draft and queued revisions separately, with immutable queued payloads and verified server receipt state.
-- [ ] Implement bounded batching, retry with exponential backoff/jitter, request timeouts, server throttling, cancellation and explicit failed-record recovery.
-- [ ] Handle partial batch acceptance, lost replies, malformed or mismatched acknowledgments, repeated synchronization and app restarts. A missing acknowledgement keeps the record pending.
+- [x] Define scoped submission storage and transport interfaces with explicit atomic receipt transactions and an exclusive upload-session contract. See `docs/SUBMISSION_SYNC.md`.
+- [x] Persist immutable caller-provided client record and operation IDs before upload and reject changed payloads under the same ID. The persistent outbox tests verify idempotent enqueue and reopening from disk.
+- [ ] Create SDK-generated client/operation IDs at draft creation and deliberate resubmission.
+- [x] Persist queued revisions, current/history identity and verified receipt state through the core storage contract. Preserve failed operations and accepted revision history.
+- [ ] Implement durable draft creation and editing separately from queued operation snapshots.
+- [x] Implement a bounded upload pass with explicit transport deadline and throttling/retry hints. The coordinator exposes a confirmed transaction outcome and handles missing, rejected and invalid responses.
+- [x] Persist retry eligibility and attempt reservations before network I/O, with capped exponential backoff, jitter, server retry hints and explicit failed-record replacement. See `docs/PERSISTENT_OUTBOX.md`. All 52 Dart tests and independent protocol/schema checks passed locally, including 14 outbox tests.
+- [ ] Enforce deadlines and cancellation in real HTTP adapters and invoke the coordinator from Flutter lifecycle/connectivity scheduling.
+- [x] Handle partial batch acceptance, lost replies, malformed or mismatched acknowledgments and repeated passes. Tests simulate a restarted coordinator using retained outbox state and a lost local commit confirmation. Missing acknowledgement keeps the record pending.
+- [x] Exercise real temporary disk-backed queue serialization and process-equivalent reopen tests with a reference test adapter.
+- [ ] Exercise recovery from actual process termination using encrypted durable platform storage, including crash-recoverable exclusive session ownership and receipt transactions.
 - [ ] Download form definitions incrementally and cache historical versions while any draft or pending submission needs them. Handle deleted/archived definitions, access revocation and version incompatibility.
 - [ ] Validate submitted JSON with the pinned response schema and support offline-resolvable schemas. Avoid arbitrary network fetches of schema references. Validate again server-side. Support optional presentation metadata without coupling the SDK to a field renderer.
 - [ ] Support versioned reference datasets with stable IDs, bounded downloads, revision retention and removal notices. Support offline search and validation against cached versions.
 - [ ] Expose stream-based sync state, pending counts, per-item failure details, last success and diagnostics with value-free logs.
-- [ ] Add a deterministic fake transport and shared conformance suite. Verify two simultaneous sync requests cannot send or mutate the same queue concurrently.
+- [x] Add deterministic test transport/outbox adapters and verify coalescing within one coordinator and exclusive sessions across multiple coordinators sharing a store. Static analysis and all 38 Dart tests passed, including 19 coordinator tests. [Coordinator PR #5](https://github.com/Gadainfo/gadainfo-sync/pull/5) merged after both CI checks passed.
+- [ ] Run reusable conformance and fault-injection tests against durable storage and real transport adapters.
 
 ## Phase 3 — Server commands and review lifecycle
 
