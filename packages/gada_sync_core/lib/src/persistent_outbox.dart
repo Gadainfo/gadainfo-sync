@@ -1,0 +1,573 @@
+import 'dart:math';
+
+import 'protocol.dart';
+import 'submission_sync.dart';
+
+/// Bounded exponential backoff. Jitter spreads concurrent devices' requests.
+/// A server retry hint may exceed the local maximum delay.
+final class SubmissionRetryPolicy {
+  final Duration baseDelay;
+  final Duration maximumDelay;
+  final double jitter;
+  final Random _random;
+
+  SubmissionRetryPolicy({
+    this.baseDelay = const Duration(seconds: 5),
+    this.maximumDelay = const Duration(minutes: 5),
+    this.jitter = 0.2,
+    Random? random,
+  }) : _random = random ?? Random() {
+    if (baseDelay <= Duration.zero || maximumDelay < baseDelay) {
+      throw ArgumentError('Retry delays must be positive and ordered');
+    }
+    if (!jitter.isFinite || jitter < 0 || jitter > 1) {
+      throw ArgumentError.value(jitter, 'jitter', 'Must be between 0 and 1');
+    }
+  }
+
+  Duration delayForAttempt(int attempt, {Duration? retryAfter}) {
+    if (attempt < 1) throw ArgumentError.value(attempt, 'attempt');
+    if (retryAfter?.isNegative ?? false) {
+      throw ArgumentError.value(retryAfter, 'retryAfter');
+    }
+    final cap = maximumDelay.inMicroseconds;
+    var delay = baseDelay.inMicroseconds;
+    for (var i = 1; i < attempt && delay < cap; i++) {
+      delay = delay > cap ~/ 2 ? cap : delay * 2;
+    }
+    final jittered = jitter == 0
+        ? delay
+        : max(1, (delay * (1 - jitter * _random.nextDouble())).round());
+    return Duration(
+        microseconds: max(jittered, retryAfter?.inMicroseconds ?? 0));
+  }
+}
+
+enum QueuedSubmissionState { pending, accepted, failed }
+
+enum QueueAttemptOutcome {
+  awaitingReceipt,
+  missingReceipt,
+  invalidResponse,
+  transportFailed
+}
+
+/// Serializable local state for one immutable submission operation. Historical
+/// entries retain their receipts when a correction or replacement is queued.
+final class QueuedSubmission {
+  final SubmissionUpload upload;
+  final DateTime enqueuedAt;
+  final QueuedSubmissionState state;
+  final bool isCurrent;
+  final int attempts;
+  final DateTime? nextAttemptAt;
+  final SubmissionReceipt? receipt;
+  final QueueAttemptOutcome? lastOutcome;
+  final UploadFailureKind? transportFailure;
+
+  QueuedSubmission._(
+      {required this.upload,
+      required this.enqueuedAt,
+      required this.state,
+      required this.isCurrent,
+      required this.attempts,
+      this.nextAttemptAt,
+      this.receipt,
+      this.lastOutcome,
+      this.transportFailure});
+
+  factory QueuedSubmission.pending(SubmissionUpload upload, DateTime now) =>
+      QueuedSubmission._(
+          upload: upload,
+          enqueuedAt: now.toUtc(),
+          state: QueuedSubmissionState.pending,
+          isCurrent: true,
+          attempts: 0,
+          nextAttemptAt: now.toUtc());
+
+  /// This storage format is separate from the public synchronization protocol.
+  /// Reject unsupported or inconsistent persisted state rather than requeueing
+  /// a record that may already have been accepted.
+  factory QueuedSubmission.fromJson(JsonObject json) {
+    const fields = {
+      'formatVersion',
+      'upload',
+      'enqueuedAt',
+      'state',
+      'isCurrent',
+      'attempts',
+      'nextAttemptAt',
+      'receipt',
+      'lastOutcome',
+      'transportFailure'
+    };
+    if (json['formatVersion'] != 1 ||
+        json.length != fields.length ||
+        !json.keys.toSet().containsAll(fields)) {
+      throw const FormatException('Unsupported queue format');
+    }
+    final upload = SubmissionUpload.fromJson(json['upload']);
+    final state = _enumValue(QueuedSubmissionState.values, json['state']);
+    final attempts = json['attempts'];
+    final current = json['isCurrent'];
+    final next =
+        json['nextAttemptAt'] == null ? null : _date(json['nextAttemptAt']);
+    final receipt = json['receipt'] == null
+        ? null
+        : SubmissionReceipt.fromJson(json['receipt']);
+    final outcome = json['lastOutcome'] == null
+        ? null
+        : _enumValue(QueueAttemptOutcome.values, json['lastOutcome']);
+    final failure = json['transportFailure'] == null
+        ? null
+        : _enumValue(UploadFailureKind.values, json['transportFailure']);
+    if (attempts is! int ||
+        attempts < 0 ||
+        current is! bool ||
+        (state == QueuedSubmissionState.pending) != (next != null) ||
+        (!current && state == QueuedSubmissionState.pending) ||
+        (outcome == QueueAttemptOutcome.transportFailed) != (failure != null)) {
+      throw const FormatException('Invalid queue state');
+    }
+    if (receipt != null) {
+      // Reuse the wire-level correlation and revision checks on stored receipts.
+      SubmissionReceipts.fromJson({
+        'type': 'submission_receipts',
+        'protocolVersion': protocolVersion,
+        'results': [receipt.toJson()]
+      }).reconcile(SubmissionBatch.fromSubmissions([upload]));
+    }
+    if ((state == QueuedSubmissionState.accepted &&
+            (receipt == null ||
+                receipt.status == SubmissionReceiptStatus.rejected)) ||
+        (state == QueuedSubmissionState.failed &&
+            (receipt?.status != SubmissionReceiptStatus.rejected ||
+                receipt?.error?.retryable != false)) ||
+        (state == QueuedSubmissionState.pending &&
+            receipt != null &&
+            (receipt.status != SubmissionReceiptStatus.rejected ||
+                receipt.error?.retryable != true)) ||
+        (state != QueuedSubmissionState.pending &&
+            (outcome != null || failure != null)) ||
+        (attempts == 0 &&
+            (receipt != null ||
+                outcome != null ||
+                state != QueuedSubmissionState.pending))) {
+      throw const FormatException('Stored receipt and queue state disagree');
+    }
+    return QueuedSubmission._(
+        upload: upload,
+        enqueuedAt: _date(json['enqueuedAt']),
+        state: state,
+        isCurrent: current,
+        attempts: attempts,
+        nextAttemptAt: next,
+        receipt: receipt,
+        lastOutcome: outcome,
+        transportFailure: failure);
+  }
+
+  static T _enumValue<T extends Enum>(List<T> values, Object? name) =>
+      values.firstWhere((value) => value.name == name,
+          orElse: () =>
+              throw const FormatException('Invalid queue enum value'));
+
+  static DateTime _date(Object? value) {
+    final date = value is String ? DateTime.tryParse(value) : null;
+    if (date == null || !date.isUtc || date.toIso8601String() != value) {
+      throw const FormatException('Invalid queue timestamp');
+    }
+    return date;
+  }
+
+  bool isReady(DateTime now) =>
+      isCurrent &&
+      state == QueuedSubmissionState.pending &&
+      nextAttemptAt != null &&
+      !nextAttemptAt!.isAfter(now);
+
+  JsonObject toJson() => {
+        'formatVersion': 1,
+        'upload': upload.toJson(),
+        'enqueuedAt': enqueuedAt.toIso8601String(),
+        'state': state.name,
+        'isCurrent': isCurrent,
+        'attempts': attempts,
+        'nextAttemptAt': nextAttemptAt?.toIso8601String(),
+        'receipt': receipt?.toJson(),
+        'lastOutcome': lastOutcome?.name,
+        'transportFailure': transportFailure?.name,
+      };
+
+  QueuedSubmission _historical() => QueuedSubmission._(
+      upload: upload,
+      enqueuedAt: enqueuedAt,
+      state: state,
+      isCurrent: false,
+      attempts: attempts,
+      receipt: receipt);
+
+  QueuedSubmission _reserve(DateTime next) => QueuedSubmission._(
+      upload: upload,
+      enqueuedAt: enqueuedAt,
+      state: state,
+      isCurrent: isCurrent,
+      attempts: attempts + 1,
+      nextAttemptAt: next,
+      receipt: receipt,
+      lastOutcome: QueueAttemptOutcome.awaitingReceipt);
+
+  QueuedSubmission _defer(DateTime next,
+          {QueueAttemptOutcome? outcome,
+          UploadFailureKind? failure,
+          SubmissionReceipt? rejected}) =>
+      QueuedSubmission._(
+          upload: upload,
+          enqueuedAt: enqueuedAt,
+          state: state,
+          isCurrent: isCurrent,
+          attempts: attempts,
+          nextAttemptAt: next,
+          receipt: rejected ?? receipt,
+          lastOutcome: outcome,
+          transportFailure: failure);
+
+  QueuedSubmission _finish(SubmissionReceipt result) => QueuedSubmission._(
+      upload: upload,
+      enqueuedAt: enqueuedAt,
+      state: result.status == SubmissionReceiptStatus.rejected
+          ? QueuedSubmissionState.failed
+          : QueuedSubmissionState.accepted,
+      isCurrent: isCurrent,
+      attempts: attempts,
+      receipt: result);
+}
+
+/// Transactional record access for an installation-scoped persistent store.
+/// Implementations must provide atomic commit/rollback. Returned records cannot
+/// be mutated. Queries must respect current records, status and due times.
+abstract interface class SubmissionQueueTransaction {
+  Future<QueuedSubmission?> findOperation(String operationId);
+  Future<QueuedSubmission?> findCurrent(String clientId);
+
+  /// Current pending records due by [now], in deterministic order by due time,
+  /// enqueue time and operation ID. Never return more than [limit].
+  Future<List<QueuedSubmission>> readReady(DateTime now, int limit);
+  Future<DateTime?> nextPendingAttemptAt();
+
+  /// Upsert by operation ID. Enforce at most one current operation per client
+  /// ID within the same scope (including across concurrent transactions).
+  Future<void> put(QueuedSubmission entry);
+}
+
+/// Platform persistence for one backend/account/device scope. The future must
+/// complete after durable commit; on failure the transaction must roll back or
+/// leave a recoverable committed state. An upload lock is not a long-lived DB
+/// transaction. A fenced session adapter must reject writes if its lease or
+/// authenticated scope is lost. Storage encryption belongs to the adapter.
+abstract interface class SubmissionQueuePersistence {
+  SyncScope get scope;
+  Future<T> transaction<T>(
+      Future<T> Function(SubmissionQueueTransaction) action);
+  Future<T> withUploadLock<T>(
+      Future<T> Function(SubmissionQueuePersistence) action);
+}
+
+/// Platform-independent durable queue behavior over an atomic storage adapter.
+/// The caller supplies immutable operation IDs before enqueueing. This class
+/// records attempt reservations prior to network I/O, so retry eligibility
+/// remains known even when a process terminates before receiving a reply.
+final class PersistentSubmissionOutbox implements SubmissionOutbox {
+  final SubmissionQueuePersistence _store;
+  final SubmissionRetryPolicy retryPolicy;
+  final DateTime Function() _clock;
+  @override
+  final SyncScope scope;
+
+  PersistentSubmissionOutbox(
+      {required SubmissionQueuePersistence persistence,
+      SubmissionRetryPolicy? retryPolicy,
+      DateTime Function()? clock})
+      : _store = persistence,
+        scope = persistence.scope,
+        retryPolicy = retryPolicy ?? SubmissionRetryPolicy(),
+        _clock = clock ?? DateTime.now;
+
+  DateTime _now() => _clock().toUtc();
+
+  void _assertScope(SubmissionQueuePersistence store) {
+    if (scope != _store.scope || scope != store.scope) {
+      throw StateError('Queue storage scope changed');
+    }
+  }
+
+  Future<T> _transaction<T>(SubmissionQueuePersistence store,
+      Future<T> Function(SubmissionQueueTransaction) action) async {
+    _assertScope(store);
+    return store.transaction((tx) async {
+      _assertScope(store);
+      final result = await action(tx);
+      _assertScope(store);
+      return result;
+    });
+  }
+
+  /// Persist a new operation before it may be uploaded. Repeated enqueueing of
+  /// the same immutable operation returns its existing state. Editing data
+  /// requires a new operation ID, and only one current operation is allowed.
+  Future<QueuedSubmission> enqueue(SubmissionUpload upload) =>
+      _transaction(_store, (tx) async {
+        final existing = await tx.findOperation(upload.operationId);
+        if (existing != null) {
+          if (!_sameJson(existing.upload.toJson(), upload.toJson())) {
+            throw StateError(
+                'Operation ID already belongs to different submission data');
+          }
+          return existing;
+        }
+        final current = await tx.findCurrent(upload.clientId);
+        if (current != null) {
+          if (current.state != QueuedSubmissionState.accepted ||
+              upload.correction == null ||
+              upload.formId != current.upload.formId ||
+              current.receipt?.revision != upload.correction!.baseRevision) {
+            throw StateError(
+                'Resolve the current record before queueing another operation');
+          }
+          await tx.put(current._historical());
+        }
+        final entry = QueuedSubmission.pending(upload, _now());
+        await tx.put(entry);
+        return entry;
+      });
+
+  /// Replace a permanently rejected operation after the user deliberately
+  /// corrects it. Keep the failed operation and its receipt as history.
+  Future<QueuedSubmission> replaceFailed(
+          String operationId, SubmissionUpload replacement) =>
+      _transaction(_store, (tx) async {
+        final previous = await tx.findOperation(operationId);
+        final existing = await tx.findOperation(replacement.operationId);
+        if (previous == null ||
+            previous.state != QueuedSubmissionState.failed ||
+            previous.upload.clientId != replacement.clientId ||
+            previous.upload.formId != replacement.formId ||
+            !_sameJson(previous.upload.correction?.toJson(),
+                replacement.correction?.toJson())) {
+          throw StateError('Replacement must match the failed record');
+        }
+        if (existing != null) {
+          if (!previous.isCurrent &&
+              _sameJson(existing.upload.toJson(), replacement.toJson())) {
+            return existing;
+          }
+          throw StateError('Replacement must use a new operation ID');
+        }
+        if (!previous.isCurrent) {
+          throw StateError('Resolve the current record instead');
+        }
+        await tx.put(previous._historical());
+        final entry = QueuedSubmission.pending(replacement, _now());
+        await tx.put(entry);
+        return entry;
+      });
+
+  Future<QueuedSubmission?> findOperation(String operationId) =>
+      _transaction(_store, (tx) => tx.findOperation(operationId));
+
+  /// Earliest eligible pending attempt. Applications may use this timestamp to
+  /// schedule a timer while online and resume after reconnect or restart.
+  Future<DateTime?> nextPendingAttemptAt() =>
+      _transaction(_store, (tx) => tx.nextPendingAttemptAt());
+
+  @override
+  Future<T> withUploadSession<T>(
+      Future<T> Function(SubmissionUploadSession) action) async {
+    _assertScope(_store);
+    return _store.withUploadLock((locked) async {
+      _assertScope(locked);
+      final session = _PersistentUploadSession(this, locked);
+      try {
+        return await action(session);
+      } finally {
+        session._closed = true;
+      }
+    });
+  }
+}
+
+/// Equality of JSON values independent of object-key insertion order.
+bool _sameJson(Object? a, Object? b) {
+  if (a is Map<String, Object?> && b is Map<String, Object?>) {
+    return a.length == b.length &&
+        a.entries.every((entry) =>
+            b.containsKey(entry.key) && _sameJson(entry.value, b[entry.key]));
+  }
+  if (a is List<Object?> && b is List<Object?>) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameJson(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+final class _PersistentUploadSession
+    implements RetryAwareSubmissionUploadSession {
+  final PersistentSubmissionOutbox _outbox;
+  final SubmissionQueuePersistence _locked;
+  Map<String, int>? _reservedAttempts;
+  bool _closed = false;
+  bool _started = false;
+  bool _finishing = false;
+
+  _PersistentUploadSession(this._outbox, this._locked);
+  @override
+  SyncScope get scope => _locked.scope;
+
+  @override
+  Future<List<SubmissionUpload>> readPending({required int limit}) async {
+    if (_closed || _started) {
+      throw StateError('Upload session closed or already reserved a batch');
+    }
+    if (limit < 1 || limit > maxBatchSize) {
+      throw RangeError.range(limit, 1, maxBatchSize);
+    }
+    _started = true;
+    final reserved = await _outbox._transaction(_locked, (tx) async {
+      final now = _outbox._now();
+      final entries = await tx.readReady(now, limit);
+      if (entries.length > limit ||
+          entries.any((entry) => !entry.isReady(now))) {
+        throw StateError('Storage returned ineligible queued operations');
+      }
+      if (entries.isNotEmpty) {
+        SubmissionBatch.fromSubmissions(entries.map((entry) => entry.upload));
+      }
+      final result = <QueuedSubmission>[];
+      for (final entry in entries) {
+        final attempt = entry._reserve(
+            now.add(_outbox.retryPolicy.delayForAttempt(entry.attempts + 1)));
+        await tx.put(attempt);
+        result.add(attempt);
+      }
+      if (_closed) throw StateError('Upload session closed during reservation');
+      return result;
+    });
+    _reservedAttempts = {
+      for (final entry in reserved) entry.upload.operationId: entry.attempts
+    };
+    return List.unmodifiable(reserved.map((entry) => entry.upload));
+  }
+
+  Future<List<QueuedSubmission>> _verifyReservation(
+      SubmissionQueueTransaction tx, SubmissionBatch batch) async {
+    final reserved = _reservedAttempts;
+    if (_closed ||
+        reserved == null ||
+        reserved.length != batch.submissions.length) {
+      throw StateError('Batch was not reserved by this session');
+    }
+    final entries = <QueuedSubmission>[];
+    for (final upload in batch.submissions) {
+      final entry = await tx.findOperation(upload.operationId);
+      if (entry == null ||
+          !entry.isCurrent ||
+          entry.state != QueuedSubmissionState.pending ||
+          reserved[upload.operationId] != entry.attempts ||
+          !_sameJson(entry.upload.toJson(), upload.toJson())) {
+        throw StateError(
+            'Reserved operation changed or no longer belongs to the session');
+      }
+      entries.add(entry);
+    }
+    return entries;
+  }
+
+  DateTime _retryAt(QueuedSubmission entry, DateTime now,
+      {Duration? retryAfter}) {
+    final suggested = now.add(_outbox.retryPolicy
+        .delayForAttempt(entry.attempts, retryAfter: retryAfter));
+    final existing = entry.nextAttemptAt!;
+    return existing.isAfter(suggested) ? existing : suggested;
+  }
+
+  void _beginCompletion() {
+    if (_closed || _finishing || _reservedAttempts == null) {
+      throw StateError('No unfinished upload reservation in this session');
+    }
+    _finishing = true;
+  }
+
+  @override
+  Future<void> applyReceipts(
+      SubmissionBatch batch, ReconciledReceipts receipts) async {
+    _beginCompletion();
+    // Reconcile again to reject a result from a different batch before writing.
+    final verified = SubmissionReceipts.fromJson({
+      'type': 'submission_receipts',
+      'protocolVersion': protocolVersion,
+      'results': [...receipts.accepted.values, ...receipts.rejected.values]
+          .map((receipt) => receipt.toJson())
+          .toList()
+    }).reconcile(batch);
+    if (verified.unacknowledgedOperationIds.length !=
+            receipts.unacknowledgedOperationIds.length ||
+        !verified.unacknowledgedOperationIds
+            .containsAll(receipts.unacknowledgedOperationIds)) {
+      throw StateError('Receipt result belongs to a different batch');
+    }
+    await _outbox._transaction(_locked, (tx) async {
+      final entries = await _verifyReservation(tx, batch);
+      final now = _outbox._now();
+      for (final entry in entries) {
+        final result = verified.accepted[entry.upload.operationId] ??
+            verified.rejected[entry.upload.operationId];
+        if (result == null) {
+          await tx.put(entry._defer(_retryAt(entry, now),
+              outcome: QueueAttemptOutcome.missingReceipt));
+        } else if (result.error?.retryable == true) {
+          await tx.put(entry._defer(_retryAt(entry, now), rejected: result));
+        } else {
+          await tx.put(entry._finish(result));
+        }
+      }
+      if (_closed) {
+        throw StateError('Upload session closed during receipt application');
+      }
+    });
+    _reservedAttempts = null;
+  }
+
+  @override
+  Future<void> recordAttemptFailure(SubmissionBatch batch,
+      {required SubmissionSyncStatus status,
+      UploadFailureKind? transportFailure,
+      Duration? retryAfter}) async {
+    _beginCompletion();
+    if (status != SubmissionSyncStatus.invalidResponse &&
+        status != SubmissionSyncStatus.transportFailed) {
+      throw ArgumentError('Can only record an unconfirmed transport attempt');
+    }
+    if ((status == SubmissionSyncStatus.transportFailed) !=
+        (transportFailure != null)) {
+      throw ArgumentError('Transport failure kind must match the status');
+    }
+    await _outbox._transaction(_locked, (tx) async {
+      final entries = await _verifyReservation(tx, batch);
+      final now = _outbox._now();
+      for (final entry in entries) {
+        await tx.put(entry._defer(_retryAt(entry, now, retryAfter: retryAfter),
+            outcome: status == SubmissionSyncStatus.invalidResponse
+                ? QueueAttemptOutcome.invalidResponse
+                : QueueAttemptOutcome.transportFailed,
+            failure: transportFailure));
+      }
+      if (_closed) {
+        throw StateError('Upload session closed during failure recording');
+      }
+    });
+    _reservedAttempts = null;
+  }
+}
