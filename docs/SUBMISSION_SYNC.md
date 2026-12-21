@@ -40,3 +40,7 @@ A call to `syncOnce()` performs one pass. Multiple simultaneous calls on the sam
 `attemptedCount` counts the operations included in the attempted request. Accepted and rejected counts are confirmed receipt counts. A failure reports zero confirmed acceptances and rejections; `unacknowledgedCount` counts operations whose acknowledgement was not confirmed in that pass. If storage commit confirmation was lost, the next pass resolves durable state. A `completed` pass can still contain missing or rejected receipts, so the SDK UI should use the individual outcomes.
 
 The coordinator does not initiate background work. Flutter lifecycle and connectivity integration will schedule additional passes, including after network restoration. The current tests cover concurrent triggers, isolated scopes, partial and malformed replies, lost server replies, retryable and permanent rejection handling, and failures before and after receipt commit in a simulated store.
+
+## Observe activity
+
+`SubmissionSyncCoordinator.watchActivity()` emits the current transient upload phase, progress count and latest sanitized pass summary. Pair it with `PersistentSubmissionOutbox.watchStatus()` for durable counts and retry deadlines. See [synchronization status and diagnostics](SYNC_STATUS.md).

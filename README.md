@@ -10,6 +10,7 @@ An open-source, JSON-first synchronization toolkit for reliable offline data col
 - [Draft JSON synchronization protocol](docs/PROTOCOL.md)
 - [Offline form catalog and validation](docs/FORM_CATALOG.md)
 - [Offline reference datasets](docs/REFERENCE_DATASETS.md)
+- [Synchronization status and diagnostics](docs/SYNC_STATUS.md)
 - [Pure Dart core package](packages/gada_sync_core/README.md)
 - [Changelog](CHANGELOG.md)
 

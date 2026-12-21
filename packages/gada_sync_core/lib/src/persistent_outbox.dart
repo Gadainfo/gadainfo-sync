@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'protocol.dart';
@@ -5,6 +6,9 @@ import 'json_equality.dart';
 import 'form_validation.dart';
 import 'dataset_store.dart';
 import 'submission_sync.dart';
+import 'queue_status.dart';
+
+export 'queue_status.dart';
 
 /// Bounded exponential backoff. Jitter spreads concurrent devices' requests.
 /// A server retry hint may exceed the local maximum delay.
@@ -44,15 +48,6 @@ final class SubmissionRetryPolicy {
     return Duration(
         microseconds: max(jittered, retryAfter?.inMicroseconds ?? 0));
   }
-}
-
-enum QueuedSubmissionState { pending, accepted, failed }
-
-enum QueueAttemptOutcome {
-  awaitingReceipt,
-  missingReceipt,
-  invalidResponse,
-  transportFailed
 }
 
 /// Serializable local state for one immutable submission operation. Historical
@@ -341,6 +336,19 @@ abstract interface class SubmissionQueueTransaction
   Future<List<FormDefinition>> readAvailableForms(int limit,
       {String? afterFormId});
 
+  /// Aggregate current records and drafts at the supplied UTC time. Use the
+  /// same eligibility conditions as readReady and nextPendingAttemptAt. The
+  /// next retry timestamp is the earliest future eligible attempt, including
+  /// when other work is ready immediately. Include the last accepted time.
+  Future<SubmissionQueueStatus> readQueueStatus(DateTime now);
+
+  /// Record a confirmed accepted receipt timestamp in the receipt transaction.
+  Future<void> writeLastAcceptedAt(DateTime at);
+
+  /// Current operations, ordered by operation ID with an exclusive cursor.
+  Future<List<QueuedSubmission>> readCurrentOperations(int limit,
+      {QueuedSubmissionState? state, String? afterOperationId});
+
   Future<QueuedSubmission?> findOperation(String operationId);
   Future<QueuedSubmission?> findCurrent(String clientId);
   Future<SubmissionDraft?> findDraft(String operationId);
@@ -376,6 +384,13 @@ abstract interface class SubmissionQueueTransaction
 /// authenticated scope is lost. Storage encryption belongs to the adapter.
 abstract interface class SubmissionQueuePersistence {
   SyncScope get scope;
+
+  /// Broadcast invalidations after durable scoped mutating commits, including commits
+  /// whose confirmation was lost. Notify all observers sharing this backing
+  /// store, including writes to the form and dataset catalogs. Never emit data
+  /// or invalidate on read-only transactions.
+  Stream<void> get changes;
+
   Future<T> transaction<T>(
       Future<T> Function(SubmissionQueueTransaction) action);
   Future<T> withUploadLock<T>(
@@ -433,18 +448,29 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     }
   }
 
-  Future<FormDefinition> _requireForm(
+  Future<FormDefinition?> _availableDefinition(
       SubmissionQueueTransaction tx, String formId, int version,
       {bool newRecord = false}) async {
     final status = await tx.findFormAvailability(formId);
     if (status != FormAvailability.available &&
         (newRecord || status != FormAvailability.archived)) {
-      throw StateError('Form is unavailable for this operation');
+      return null;
     }
     final definition = await tx.findFormDefinition(formId, version);
     if (definition == null ||
         (newRecord &&
             (await tx.findLatestFormDefinition(formId))?.version != version)) {
+      return null;
+    }
+    return definition;
+  }
+
+  Future<FormDefinition> _requireForm(
+      SubmissionQueueTransaction tx, String formId, int version,
+      {bool newRecord = false}) async {
+    final definition =
+        await _availableDefinition(tx, formId, version, newRecord: newRecord);
+    if (definition == null) {
       throw StateError('Required form version is unavailable');
     }
     return definition;
@@ -681,6 +707,175 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
   Future<QueuedSubmission?> findOperation(String operationId) =>
       _transaction(_store, (tx) => tx.findOperation(operationId));
 
+  /// Read the current durable counts without loading each response into memory.
+  Future<SubmissionQueueStatus> readStatus() =>
+      _readStatusTransaction((tx) async {
+        final now = _now();
+        final snapshot = await tx.readQueueStatus(now);
+        if (snapshot.observedAt != now) {
+          throw StateError('Storage returned a stale queue snapshot');
+        }
+        return snapshot;
+      });
+
+  Future<T> _readStatusTransaction<T>(
+      Future<T> Function(SubmissionQueueTransaction) action) async {
+    try {
+      final result = await _transaction(_store, action);
+      _assertScope(_store);
+      return result;
+    } catch (_) {
+      throw const SubmissionStatusUnavailable();
+    }
+  }
+
+  /// Observe committed storage changes and retry deadlines. Each subscription
+  /// starts with a fresh snapshot; pending refreshes are coalesced. No timer
+  /// runs after cancellation, and watching never initiates an upload.
+  Stream<SubmissionQueueStatus> watchStatus() {
+    late StreamController<SubmissionQueueStatus> controller;
+    StreamSubscription<void>? subscription;
+    Timer? timer;
+    var closed = false;
+    var paused = false;
+    var reading = false;
+    var dirty = false;
+
+    void finish() {
+      if (closed) return;
+      closed = true;
+      timer?.cancel();
+      unawaited(controller.close());
+    }
+
+    Future<void> refresh() async {
+      dirty = true;
+      if (closed || paused || reading) return;
+      reading = true;
+      try {
+        while (dirty && !closed && !paused) {
+          dirty = false;
+          timer?.cancel();
+          try {
+            final snapshot = await readStatus();
+            if (closed) break;
+            if (paused) {
+              dirty = true;
+              break;
+            }
+            if (dirty) continue;
+            _assertScope(_store);
+            controller.add(snapshot);
+            final next = snapshot.nextRetryAt;
+            if (next != null) {
+              timer =
+                  Timer(next.difference(_now()), () => unawaited(refresh()));
+            }
+          } catch (_) {
+            if (closed) break;
+            controller.addError(const SubmissionStatusUnavailable());
+            if (scope != _store.scope) finish();
+          }
+        }
+      } finally {
+        reading = false;
+      }
+    }
+
+    controller = StreamController<SubmissionQueueStatus>(
+      onListen: () {
+        try {
+          _assertScope(_store);
+          // Subscribe before the first read so a commit cannot fall between
+          // reading the initial snapshot and starting observation.
+          subscription = _store.changes.listen((_) => unawaited(refresh()),
+              onError: (Object error, StackTrace stack) {
+            if (!closed) {
+              controller.addError(const SubmissionStatusUnavailable());
+            }
+          }, onDone: finish);
+          unawaited(refresh());
+        } catch (_) {
+          controller.addError(const SubmissionStatusUnavailable());
+          finish();
+        }
+      },
+      onPause: () {
+        paused = true;
+        timer?.cancel();
+      },
+      onResume: () {
+        paused = false;
+        unawaited(refresh());
+      },
+      onCancel: () async {
+        closed = true;
+        timer?.cancel();
+        await subscription?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
+  Future<QueuedOperationStatus> _operationStatus(
+      SubmissionQueueTransaction tx, QueuedSubmission entry) async {
+    QueueBlockReason? blockedBy;
+    final upload = entry.upload;
+    if (entry.state == QueuedSubmissionState.pending) {
+      final definition =
+          await _availableDefinition(tx, upload.formId, upload.formVersion);
+      if (definition == null) {
+        blockedBy = QueueBlockReason.formUnavailable;
+      } else {
+        try {
+          await requireFormDatasets(tx, definition);
+        } on DatasetNotReady {
+          blockedBy = QueueBlockReason.datasetUnavailable;
+        }
+      }
+    }
+    return QueuedOperationStatus(
+        operationId: upload.operationId,
+        clientId: upload.clientId,
+        formId: upload.formId,
+        formVersion: upload.formVersion,
+        isCurrent: entry.isCurrent,
+        state: entry.state,
+        attempts: entry.attempts,
+        enqueuedAt: entry.enqueuedAt,
+        nextAttemptAt: entry.nextAttemptAt,
+        lastOutcome: entry.lastOutcome,
+        transportFailure: entry.transportFailure,
+        blockedBy: blockedBy,
+        lastRejection: entry.receipt?.error);
+  }
+
+  Future<QueuedOperationStatus?> findOperationStatus(String operationId) =>
+      _readStatusTransaction((tx) async {
+        final entry = await tx.findOperation(operationId);
+        return entry == null ? null : _operationStatus(tx, entry);
+      });
+
+  Future<List<QueuedOperationStatus>> listOperationStatuses(
+      {int limit = 100,
+      QueuedSubmissionState? state,
+      String? afterOperationId}) {
+    if (limit < 1 || limit > maxBatchSize) {
+      throw RangeError.range(limit, 1, maxBatchSize);
+    }
+    return _readStatusTransaction((tx) async {
+      final entries = await tx.readCurrentOperations(limit,
+          state: state, afterOperationId: afterOperationId);
+      if (entries.length > limit ||
+          entries.any((entry) =>
+              !entry.isCurrent || (state != null && entry.state != state))) {
+        throw StateError('Storage returned invalid operation status page');
+      }
+      return List.unmodifiable(
+          [for (final entry in entries) await _operationStatus(tx, entry)]);
+    });
+  }
+
   /// Earliest eligible pending attempt. Applications may use this timestamp to
   /// schedule a timer while online and resume after reconnect or restart.
   Future<DateTime?> nextPendingAttemptAt() =>
@@ -825,6 +1020,7 @@ final class _PersistentUploadSession
           await tx.put(entry._finish(result));
         }
       }
+      if (verified.accepted.isNotEmpty) await tx.writeLastAcceptedAt(now);
       if (_closed) {
         throw StateError('Upload session closed during receipt application');
       }

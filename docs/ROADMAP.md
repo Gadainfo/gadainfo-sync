@@ -48,7 +48,7 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Validate new queued JSON responses against pinned Draft 2020-12 schemas. Self-contained references resolve locally and unresolved references fail closed. Optional UI metadata remains application-owned.
 - [ ] Run full supported JSON Schema conformance and adversarial schema tests across supported platforms, and implement authoritative server validation during API integration.
 - [x] Support versioned reference datasets with stable IDs, bounded resumable downloads, version retention and dataset availability notices. Offline search and selected-ID validation are implemented against complete pinned versions; see `docs/REFERENCE_DATASETS.md`.
-- [ ] Expose stream-based sync state, pending counts, per-item failure details, last success and diagnostics with value-free logs.
+- [x] Expose stream-based sync state, pending counts, per-item failure details, durable last accepted time and value-free diagnostic projections. Committed changes and retry deadlines refresh the scoped status stream. See `docs/SYNC_STATUS.md`.
 - [x] Add deterministic test transport/outbox adapters and verify coalescing within one coordinator and exclusive sessions across multiple coordinators sharing a store. Static analysis and all 38 Dart tests passed, including 19 coordinator tests. [Coordinator PR #5](https://github.com/Gadainfo/gadainfo-sync/pull/5) merged after both CI checks passed.
 - [ ] Run reusable conformance and fault-injection tests against durable storage and real transport adapters.
 

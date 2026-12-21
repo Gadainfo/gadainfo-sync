@@ -74,6 +74,7 @@ final class TestMutex {
 final class DiskLocks {
   final transaction = TestMutex();
   final upload = TestMutex();
+  final changes = StreamController<void>.broadcast();
 }
 
 /// Disk-backed conformance test adapter, restricted to disposable fictional
@@ -84,6 +85,8 @@ final class DiskTestStore implements SubmissionQueuePersistence {
   final SyncScope scope;
   final File file;
   final DiskLocks locks;
+  @override
+  Stream<void> get changes => locks.changes.stream;
   bool failBeforeCommit = false;
   bool loseCommitConfirmation = false;
 
@@ -110,6 +113,7 @@ final class DiskTestStore implements SubmissionQueuePersistence {
         final datasetItems = <(String, int, String), DatasetItem>{};
         final datasetAvailability = <String, DatasetAvailability>{};
         String? datasetCursor;
+        DateTime? lastAcceptedAt;
 
         if (await file.exists()) {
           final json = jsonDecode(await file.readAsString()) as JsonObject;
@@ -165,9 +169,21 @@ final class DiskTestStore implements SubmissionQueuePersistence {
                 DatasetAvailability.values.byName(entry.value as String);
           }
           datasetCursor = json['datasetCursor'] as String?;
+          final acceptedAt = json['lastAcceptedAt'] as String?;
+          lastAcceptedAt =
+              acceptedAt == null ? null : DateTime.parse(acceptedAt);
         }
-        final tx = DiskTransaction(data, drafts, forms, availability, cursor,
-            datasets, datasetItems, datasetAvailability, datasetCursor);
+        final tx = DiskTransaction(
+            data,
+            drafts,
+            forms,
+            availability,
+            cursor,
+            datasets,
+            datasetItems,
+            datasetAvailability,
+            datasetCursor,
+            lastAcceptedAt);
         final result = await action(tx);
         if (tx.dirty) {
           final temp = File('${file.path}.tmp');
@@ -191,7 +207,8 @@ final class DiskTestStore implements SubmissionQueuePersistence {
                     .toList(),
                 'datasetAvailability': datasetAvailability
                     .map((id, value) => MapEntry(id, value.name)),
-                'datasetCursor': tx.datasetCursor
+                'datasetCursor': tx.datasetCursor,
+                'lastAcceptedAt': tx.lastAcceptedAt?.toIso8601String()
               }),
               flush: true);
           if (failBeforeCommit) {
@@ -200,6 +217,7 @@ final class DiskTestStore implements SubmissionQueuePersistence {
             throw const FileSystemException('Simulated transaction rollback');
           }
           await temp.rename(file.path);
+          locks.changes.add(null);
           if (loseCommitConfirmation) {
             loseCommitConfirmation = false;
             throw const FileSystemException(
@@ -225,6 +243,7 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   final Map<(String, int, String), DatasetItem> datasetItems;
   final Map<String, DatasetAvailability> datasetAvailability;
   String? datasetCursor;
+  DateTime? lastAcceptedAt;
   bool dirty = false;
   DiskTransaction(
       this.entries,
@@ -235,7 +254,8 @@ final class DiskTransaction implements SubmissionQueueTransaction {
       this.datasets,
       this.datasetItems,
       this.datasetAvailability,
-      this.datasetCursor);
+      this.datasetCursor,
+      this.lastAcceptedAt);
 
   @override
   Future<String?> readDatasetCursor() async => datasetCursor;
@@ -369,6 +389,73 @@ final class DiskTransaction implements SubmissionQueueTransaction {
                   availability == DatasetAvailability.archived) &&
               datasets[(binding.datasetId, binding.version)]?.complete == true;
         });
+  }
+
+  @override
+  Future<SubmissionQueueStatus> readQueueStatus(DateTime now) async {
+    var ready = 0;
+    var retry = 0;
+    var blocked = 0;
+    var accepted = 0;
+    var failed = 0;
+    DateTime? nextAttemptAt;
+    DateTime? nextRetryAt;
+    for (final entry in entries.values.where((entry) => entry.isCurrent)) {
+      switch (entry.state) {
+        case QueuedSubmissionState.accepted:
+          accepted++;
+        case QueuedSubmissionState.failed:
+          failed++;
+        case QueuedSubmissionState.pending:
+          if (!_formEligible(entry)) {
+            blocked++;
+            continue;
+          }
+          final next = entry.nextAttemptAt!;
+          if (nextAttemptAt == null || next.isBefore(nextAttemptAt)) {
+            nextAttemptAt = next;
+          }
+          if (next.isAfter(now)) {
+            retry++;
+            if (nextRetryAt == null || next.isBefore(nextRetryAt)) {
+              nextRetryAt = next;
+            }
+          } else {
+            ready++;
+          }
+      }
+    }
+    return SubmissionQueueStatus(
+        observedAt: now,
+        draftCount: drafts.length,
+        readyCount: ready,
+        retryScheduledCount: retry,
+        blockedCount: blocked,
+        acceptedCount: accepted,
+        failedCount: failed,
+        nextAttemptAt: nextAttemptAt,
+        nextRetryAt: nextRetryAt,
+        lastAcceptedAt: lastAcceptedAt);
+  }
+
+  @override
+  Future<void> writeLastAcceptedAt(DateTime at) async {
+    lastAcceptedAt = at;
+    dirty = true;
+  }
+
+  @override
+  Future<List<QueuedSubmission>> readCurrentOperations(int limit,
+      {QueuedSubmissionState? state, String? afterOperationId}) async {
+    final result = entries.values
+        .where((entry) =>
+            entry.isCurrent &&
+            (state == null || entry.state == state) &&
+            (afterOperationId == null ||
+                entry.upload.operationId.compareTo(afterOperationId) > 0))
+        .toList()
+      ..sort((a, b) => a.upload.operationId.compareTo(b.upload.operationId));
+    return result.take(limit).toList();
   }
 
   @override

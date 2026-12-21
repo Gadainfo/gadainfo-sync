@@ -164,6 +164,63 @@ final class SubmissionSyncResult {
       receipts?.unacknowledgedOperationIds.length ?? attemptedCount;
 }
 
+enum SubmissionSyncPhase {
+  idle,
+  waitingForStorage,
+  uploading,
+  committingReceipts,
+  recordingFailure
+}
+
+/// A value-free summary of the latest completed pass. Confirmed receipts are
+/// available separately through the normal synchronization result and queue.
+final class SubmissionPassSummary {
+  final SubmissionSyncStatus status;
+  final int attemptedCount;
+  final int acceptedCount;
+  final int rejectedCount;
+  final int unacknowledgedCount;
+  final UploadFailureKind? transportFailure;
+  final Duration? retryAfter;
+
+  SubmissionPassSummary._(SubmissionSyncResult result)
+      : status = result.status,
+        attemptedCount = result.attemptedCount,
+        acceptedCount = result.acceptedCount,
+        rejectedCount = result.rejectedCount,
+        unacknowledgedCount = result.unacknowledgedCount,
+        transportFailure = result.transportFailure,
+        retryAfter = result.retryAfter;
+
+  JsonObject toDiagnostics() => {
+        'status': status.name,
+        'attemptedCount': attemptedCount,
+        'acceptedCount': acceptedCount,
+        'rejectedCount': rejectedCount,
+        'unacknowledgedCount': unacknowledgedCount,
+        'transportFailure': transportFailure?.name,
+        'retryAfterMs': retryAfter?.inMilliseconds,
+      };
+}
+
+/// Transient activity for this coordinator instance, independent of the durable
+/// scoped queue snapshot. No payloads, identifiers or receipt text are exposed.
+final class SubmissionSyncActivity {
+  final SubmissionSyncPhase phase;
+  final int inProgressCount;
+  final SubmissionPassSummary? lastPass;
+
+  const SubmissionSyncActivity._(
+      this.phase, this.inProgressCount, this.lastPass);
+  bool get isSyncing => phase != SubmissionSyncPhase.idle;
+
+  JsonObject toDiagnostics() => {
+        'phase': phase.name,
+        'inProgressCount': inProgressCount,
+        'lastPass': lastPass?.toDiagnostics()
+      };
+}
+
 /// Coordinates one bounded upload pass at a time using replaceable adapters.
 /// Concurrent triggers on this coordinator share the same future. The outbox
 /// additionally serializes independent coordinators using the same store.
@@ -175,6 +232,11 @@ final class SubmissionSyncCoordinator {
   final int batchSize;
   final Duration requestTimeout;
   Future<SubmissionSyncResult>? _inFlight;
+  final _activityChanges = StreamController<SubmissionSyncActivity>.broadcast();
+  SubmissionSyncActivity _activity =
+      const SubmissionSyncActivity._(SubmissionSyncPhase.idle, 0, null);
+  bool _closed = false;
+  Future<void>? _closing;
 
   SubmissionSyncCoordinator({
     required SubmissionOutbox outbox,
@@ -197,18 +259,51 @@ final class SubmissionSyncCoordinator {
   }
 
   bool get isSyncing => _inFlight != null;
+  SubmissionSyncActivity get activity => _activity;
+
+  /// Observe the current phase immediately and subsequent phase transitions.
+  /// Each listener sees current activity even when joining an active pass.
+  Stream<SubmissionSyncActivity> watchActivity() => Stream.multi((controller) {
+        final subscription = _activityChanges.stream
+            .listen(controller.add, onDone: controller.close);
+        controller.onCancel = subscription.cancel;
+        controller.add(_activity);
+      }, isBroadcast: true);
+
+  void _setPhase(SubmissionSyncPhase phase,
+      {int count = 0, SubmissionPassSummary? summary}) {
+    _activity =
+        SubmissionSyncActivity._(phase, count, summary ?? _activity.lastPass);
+    if (!_activityChanges.isClosed) _activityChanges.add(_activity);
+  }
 
   Future<SubmissionSyncResult> syncOnce() {
+    if (_closed) {
+      return Future.error(StateError('Synchronization coordinator is closed'));
+    }
     final running = _inFlight;
     if (running != null) return running;
     // Schedule after recording the single-flight future, including when an
     // adapter invokes its callback synchronously.
-    final future =
-        Future<SubmissionSyncResult>.microtask(_run).whenComplete(() {
+    final future = Future<SubmissionSyncResult>.microtask(_run).then((result) {
       _inFlight = null;
+      _setPhase(SubmissionSyncPhase.idle,
+          summary: SubmissionPassSummary._(result));
+      return result;
     });
     _inFlight = future;
+    _setPhase(SubmissionSyncPhase.waitingForStorage);
     return future;
+  }
+
+  /// Stop accepting new work and let an existing bounded pass settle. This
+  /// does not cancel its transport. Activity listeners receive stream closure.
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    _closed = true;
+    await _inFlight;
+    unawaited(_activityChanges.close());
   }
 
   bool _scopeMatches(SubmissionUploadSession session) =>
@@ -229,6 +324,7 @@ final class SubmissionSyncCoordinator {
           attemptedCount: attemptedCount);
     }
     if (session is RetryAwareSubmissionUploadSession) {
+      _setPhase(SubmissionSyncPhase.recordingFailure, count: attemptedCount);
       await session.recordAttemptFailure(batch,
           status: status,
           transportFailure: transportFailure,
@@ -265,6 +361,7 @@ final class SubmissionSyncCoordinator {
         final batch = SubmissionBatch.fromSubmissions(pending);
         attemptedCount = batch.submissions.length;
         final ReconciledReceipts verified;
+        _setPhase(SubmissionSyncPhase.uploading, count: attemptedCount);
         try {
           final reply = await _transport.upload(batch, timeout: requestTimeout);
           verified = reply.reconcile(batch);
@@ -288,6 +385,8 @@ final class SubmissionSyncCoordinator {
           return SubmissionSyncResult._(SubmissionSyncStatus.scopeChanged,
               attemptedCount: attemptedCount);
         }
+        _setPhase(SubmissionSyncPhase.committingReceipts,
+            count: attemptedCount);
         await session.applyReceipts(batch, verified);
         // The storage transaction succeeded, but a caller changing account
         // during that transaction must not receive another account's receipts.
