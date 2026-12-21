@@ -742,6 +742,35 @@ final class CorrectionSnapshot {
   }
 }
 
+/// Review details shown to the collector while editing a returned draft.
+final class CorrectionReview {
+  final String reason;
+  final List<String> fields;
+  final String? dueAt;
+
+  CorrectionReview._(this.reason, this.fields, this.dueAt);
+
+  factory CorrectionReview.fromJson(Object? value) {
+    final reader = _Reader(value)..keys({'reason'}, {'fields', 'dueAt'});
+    final fields = <String>[];
+    if (reader.json.containsKey('fields')) {
+      for (final field in reader.list('fields', max: 200)) {
+        if (field is! String || !_pointerPattern.hasMatch(field)) {
+          throw const FormatException('Invalid correction field JSON Pointer');
+        }
+        fields.add(field);
+      }
+    }
+    return CorrectionReview._(
+        reader.text('reason', maxLength: 4096),
+        List.unmodifiable(fields),
+        reader.json.containsKey('dueAt') ? reader.timestamp('dueAt') : null);
+  }
+
+  JsonObject toJson() =>
+      {'reason': reason, 'fields': fields, if (dueAt != null) 'dueAt': dueAt};
+}
+
 enum ServerCommandAction { deleteSubmission, returnToDraft }
 
 /// A bounded command addressed to one specific accepted record revision.
@@ -772,6 +801,9 @@ final class ServerCommand {
     this.snapshot,
   });
 
+  CorrectionReview? get review =>
+      reason == null ? null : CorrectionReview._(reason!, fields, dueAt);
+
   factory ServerCommand.fromJson(Object? value) {
     final reader = _Reader(value);
     const common = {
@@ -801,17 +833,12 @@ final class ServerCommand {
         );
       case 'return_to_draft':
         reader.keys({...common, 'reason'}, {'fields', 'dueAt', 'snapshot'});
-        final fields = <String>[];
-        if (reader.json.containsKey('fields')) {
-          for (final field in reader.list('fields', max: 200)) {
-            if (field is! String || !_pointerPattern.hasMatch(field)) {
-              throw const FormatException(
-                'Invalid correction field JSON Pointer',
-              );
-            }
-            fields.add(field);
-          }
-        }
+        final review = CorrectionReview.fromJson({
+          'reason': reader.json['reason'],
+          if (reader.json.containsKey('fields'))
+            'fields': reader.json['fields'],
+          if (reader.json.containsKey('dueAt')) 'dueAt': reader.json['dueAt'],
+        });
         return ServerCommand._(
           reader.json,
           commandId,
@@ -820,11 +847,9 @@ final class ServerCommand {
           revision,
           issuedAt,
           ServerCommandAction.returnToDraft,
-          reason: reader.text('reason', maxLength: 4096),
-          fields: List.unmodifiable(fields),
-          dueAt: reader.json.containsKey('dueAt')
-              ? reader.timestamp('dueAt')
-              : null,
+          reason: review.reason,
+          fields: review.fields,
+          dueAt: review.dueAt,
           snapshot: reader.json.containsKey('snapshot')
               ? CorrectionSnapshot.fromJson(reader.json['snapshot'])
               : null,
@@ -933,5 +958,32 @@ final class CommandReceipts {
         'type': 'command_receipts',
         'protocolVersion': protocolVersion,
         'results': results.map((item) => item.toJson()).toList(),
+      };
+}
+
+/// Echo of command receipts durably recorded by the server. Partial results
+/// are allowed; the coordinator correlates exact sent outcomes before clearing
+/// its local acknowledgement outbox.
+final class CommandReceiptAcknowledgements {
+  final List<CommandReceipt> results;
+
+  CommandReceiptAcknowledgements._(this.results);
+
+  factory CommandReceiptAcknowledgements.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..message('command_receipt_acknowledgements', {'results'});
+    final results =
+        reader.list('results').map(CommandReceipt.fromJson).toList();
+    if (results.map((item) => item.commandId).toSet().length !=
+        results.length) {
+      throw const FormatException('Duplicate command receipt acknowledgement');
+    }
+    return CommandReceiptAcknowledgements._(List.unmodifiable(results));
+  }
+
+  JsonObject toJson() => {
+        'type': 'command_receipt_acknowledgements',
+        'protocolVersion': protocolVersion,
+        'results': results.map((item) => item.toJson()).toList()
       };
 }

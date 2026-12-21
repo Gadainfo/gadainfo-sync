@@ -54,12 +54,14 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 ## Phase 3 — Server commands and review lifecycle
 
-- [ ] Add durable command inbox and acknowledgment outbox. Apply a command and record its result in the same local transaction. Repeat delivery and lost receipts are safe.
-- [ ] Enforce authenticated, server-derived organization, principal and installation scope. Bind commands to a record and expected revision. Command IDs are unique and immutable.
-- [ ] Implement local-only deletion for explicitly identified acknowledged revisions. Keep server records and minimal local receipts. Do not mistake unacknowledged data for successfully delivered data. Define authorized revocation behavior separately.
-- [ ] Support the form retention policy to purge acknowledged local payloads and orphaned attachments. Preserve the receipt that identifies the accepted server revision.
-- [ ] Implement return-to-draft with reason, optional affected JSON Pointer fields and due date. Recover a purged payload and its original form version using a narrowly scoped authorized correction snapshot. Preserve previous accepted revision server-side.
-- [ ] Resubmit corrections under the same record ID with a new operation ID, return command ID and expected base revision. Reject stale edits and acknowledge accepted revisions individually.
+- [x] Durable scoped command outcomes and acknowledgement outbox commit atomically with local effects. Duplicate delivery, lost acknowledgements, partial echoes and ambiguous commits are covered by disk-backed tests. See `docs/SERVER_COMMANDS.md`.
+- [x] Bind SDK command transport and storage to the same scope, reject changed content under a command ID and validate known record identity and expected revision.
+- [ ] Enforce authenticated server-derived organization, principal and installation authorization in the actual GadaInfo API and adapters.
+- [x] Local-only deletion of a matching current acknowledged revision preserves its receipt and operation metadata and protects unsent edits. Authorized revocation and cross-device lifecycle policy remain follow-on work.
+- [x] Apply pinned form retention to accepted JSON payloads inside the verified receipt transaction and preserve receipt identity.
+- [ ] Remove orphaned attachments and handle secure local deletion and compaction in the encrypted platform adapter.
+- [x] Return-to-draft includes reason, affected JSON Pointer fields and due date, retaining the original form version. A narrowly scoped authorized snapshot can recover a purged or unavailable local payload. Server-side revision history remains part of API integration.
+- [x] Resubmit corrections under the same record ID with a fresh operation ID, return command ID and expected base revision. Local stale commands and overlapping drafts are protected; accepted revisions are acknowledged individually.
 - [ ] Coordinate multiple devices, reassignments, overlapping commands, command cancellation, duplicate delivery and stale local state. Tests cover offline editing, pending corrections and command/receipt interruption.
 - [ ] Add authorized form archive and refresh, dataset refresh, approval/lock and access revocation commands only after their semantics are defined and tested.
 - [ ] Expose commands and their outcomes through status streams so applications display user-friendly review requests and administrators can see actual execution.

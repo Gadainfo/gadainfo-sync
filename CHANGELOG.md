@@ -18,4 +18,6 @@
 
 - Stream-based upload activity and durable scoped queue snapshots, including ready/retry/blocked counts, paginated operation failure details, last committed acceptance time, retry deadline refresh and value-free diagnostic projections. The persistence adapter contract now includes scoped commit notifications and aggregate status reads.
 
-The SDK remains in prerelease development. Production encrypted platform storage, lifecycle timers, command execution, cross-platform schema conformance, and backend adapters are planned work.
+- Durable scoped server command coordinator, immutable command ledger, exact partial receipt acknowledgement echoes, local acknowledged JSON payload deletion and automatic pinned form retention. Return-to-draft supports review metadata, original-version snapshot recovery and correction resubmission. Purged operations retain minimal identity and receipt metadata.
+
+The SDK remains in prerelease development. Production encrypted platform storage, lifecycle timers, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.

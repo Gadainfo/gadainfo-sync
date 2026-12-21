@@ -54,7 +54,7 @@ Queue counts exclude historical operations. A correction draft can coexist with 
 
 ## Record-level status and diagnostics
 
-`listOperationStatuses` returns bounded current-operation pages ordered by operation ID, with an optional state filter and exclusive `afterOperationId` cursor. `findOperationStatus` returns one current or historical operation's status for the bound account. These views expose attempt count, next attempt, last transport outcome, prior server rejection details and whether pending work is blocked by form or dataset availability. For a blocked item, display its `blockedBy` reason before retry timing. A prior retryable rejection can coexist with a later unconfirmed attempt. The UI can display the last rejection message after handling it as untrusted text and can use `lastOutcome` to show the more recent transport result.
+`listOperationStatuses` returns bounded current-operation pages ordered by operation ID, with an optional state filter and exclusive `afterOperationId` cursor. `findOperationStatus` returns one current or historical operation's status for the bound account. These views expose attempt count, next attempt, last transport outcome, prior server rejection details, payload purge state and whether pending work is blocked by form or dataset availability. For a blocked item, display its `blockedBy` reason before retry timing. A prior retryable rejection can coexist with a later unconfirmed attempt. The UI can display the last rejection message after handling it as untrusted text and can use `lastOutcome` to show the more recent transport result.
 
 ```dart
 final failures = await outbox.listOperationStatuses(

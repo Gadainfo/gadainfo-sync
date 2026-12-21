@@ -38,6 +38,8 @@ void main() {
             CommandBatch.fromJson(json);
           case 'command_receipts':
             CommandReceipts.fromJson(json);
+          case 'command_receipt_acknowledgements':
+            CommandReceiptAcknowledgements.fromJson(json);
           default:
             fail('Unknown fixture type: ${file.path}');
         }
@@ -243,6 +245,17 @@ void main() {
       expect(() => SubmissionReceipts.fromJson(json).reconcile(correction),
           throwsFormatException);
     });
+  });
+
+  test(
+      'command receipt acknowledgements preserve exact outcomes and reject duplicate IDs',
+      () {
+    final json = fixture('command-receipt-acknowledgements');
+    expect(CommandReceiptAcknowledgements.fromJson(json).toJson(), json);
+    final results = json['results'] as List<Object?>;
+    results.add(results.first);
+    expect(() => CommandReceiptAcknowledgements.fromJson(json),
+        throwsFormatException);
   });
 
   group('server commands', () {
