@@ -7,12 +7,17 @@ The normative message shapes are in [sync.schema.json](../protocol/v1/sync.schem
 | Message | Direction |
 | --- | --- |
 | `form_definition` | Server to SDK |
+| `form_changes` | Server to SDK |
 | `submission_batch` | SDK to server |
 | `submission_receipts` | Server to SDK |
 | `command_batch` | Server to SDK |
 | `command_receipts` | SDK to server |
 
-Form definitions carry a stable form ID, immutable positive integer version, JSON Schema 2020-12 response schema and optional UI schema. The UI schema is application-owned JSON and never executed by the SDK. The response schema describes the collected JSON object. Any references needed for offline validation must be available locally. Download/cache, dataset and attachment endpoints are planned follow-on protocol work.
+Form definitions carry a stable form ID, immutable positive integer version, JSON Schema 2020-12 response schema and optional UI schema. The UI schema is application-owned JSON and never executed by the SDK. The response schema describes the collected JSON object. Any references needed for offline validation must be available locally. The [offline catalog](FORM_CATALOG.md) implements scoped incremental definition downloads. Dataset and attachment endpoints are planned follow-on work.
+
+### Incremental definition changes
+
+A `form_changes` page includes `fromCursor` (nullable for initial collection), `nextCursor`, `hasMore`, and an ordered `changes` array of up to 500 items. An `available` change carries `formId` and a matching full definition. An `archived`, `deleted` or `revoked` change carries the form ID and availability. The server returns a page bounded by the requested limit and provides the continuation token for the authenticated scope. An unchanged cursor is valid only for an empty terminal page. Clients compare the echoed cursor with their request, enforce the limit, reject version rollback or changed content under an existing version, and atomically commit the page and cursor. The JSON Schema checks message shape; correlation, cursor progression and immutable version contents are additionally checked by the SDK. Existing pinned versions are retained locally.
 
 ### Submission identity and receipts
 
@@ -32,4 +37,4 @@ The receipt reports `applied`, `already_applied`, `deferred`, or `rejected` and 
 
 ### Current implementation status
 
-The protocol and Dart-side decoding and receipt correlation are implemented. The Dart [submission coordinator](SUBMISSION_SYNC.md) now implements one bounded upload pass through replaceable scoped storage and transport contracts. A [persistent queue state machine](PERSISTENT_OUTBOX.md) now implements durable operation reservations and retry scheduling over a storage adapter. Production encrypted persistence, command execution, attachment transfer, pagination, authentication/enrollment and production API adapters will be implemented in subsequent PRs. The initial positive and negative fixtures are fictional and language independent. The Python checker also validates example answer payloads against their form schema. Dart currently checks the protocol envelope, identity and receipt invariants. Full runtime response-schema validation is planned in phase 2.
+The protocol and Dart-side decoding and receipt correlation are implemented. The Dart [submission coordinator](SUBMISSION_SYNC.md) now implements one bounded upload pass through replaceable scoped storage and transport contracts. A [persistent queue state machine](PERSISTENT_OUTBOX.md) now implements durable operation reservations and retry scheduling over a storage adapter. The offline catalog now implements paged definition downloads and pinned response validation through scoped adapters. Production encrypted persistence, command execution, attachment transfer, authentication/enrollment and production API adapters will be implemented in subsequent PRs. The initial positive and negative fixtures are fictional and language independent. The Python checker also validates example answer payloads against their form schema. Dart checks the protocol envelope, identity and receipt invariants and validates new responses against locally cached form schemas. Server-side validation and full cross-platform conformance remain release requirements.

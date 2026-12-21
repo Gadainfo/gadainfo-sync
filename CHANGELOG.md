@@ -12,4 +12,6 @@
 
 - Durable editable JSON submission drafts with secure SDK-generated UUIDs, optimistic editing, scoped pagination, explicit discard, atomic promotion and new operation IDs for deliberate correction and failed-record replacement. The prerelease persistence contract now includes draft storage operations.
 
-The SDK remains in prerelease development. Production encrypted platform storage, lifecycle timers, command execution, full form schema runtime validation, and backend adapters are planned work.
+- Scoped incremental form catalog with durable opaque cursors, immutable historical definitions and archive, deletion and revocation states. New upload operations validate against their pinned Draft 2020-12 response schema with synchronous local reference resolution. The persistent adapter contract now includes definition cache and catalog state.
+
+The SDK remains in prerelease development. Production encrypted platform storage, lifecycle timers, command execution, cross-platform schema conformance, and backend adapters are planned work.

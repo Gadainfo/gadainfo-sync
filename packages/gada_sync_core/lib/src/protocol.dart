@@ -174,6 +174,79 @@ final class FormDefinition {
   JsonObject toJson() => _json;
 }
 
+/// Server-authorized collection status in the scoped definition catalog.
+enum FormAvailability { available, archived, deleted, revoked }
+
+/// One ordered form catalog change. Availability changes carry only identity;
+/// publishing or restoring a form carries its complete immutable definition.
+final class FormChange {
+  final String formId;
+  final FormAvailability availability;
+  final FormDefinition? definition;
+
+  FormChange._(this.formId, this.availability, this.definition);
+
+  factory FormChange.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..keys({'formId', 'availability'}, {'definition'});
+    final status = FormAvailability.values.firstWhere(
+      (item) => item.name == reader.json['availability'],
+      orElse: () => throw const FormatException('Invalid form availability'),
+    );
+    final formId = reader.text('formId');
+    final definition = reader.json.containsKey('definition')
+        ? FormDefinition.fromJson(reader.json['definition'])
+        : null;
+    if ((status == FormAvailability.available) != (definition != null) ||
+        (definition != null && definition.formId != formId)) {
+      throw const FormatException('Form change and definition disagree');
+    }
+    return FormChange._(formId, status, definition);
+  }
+
+  JsonObject toJson() => {
+        'formId': formId,
+        'availability': availability.name,
+        if (definition != null) 'definition': definition!.toJson(),
+      };
+}
+
+/// One bounded page of ordered changes since an opaque committed cursor.
+final class FormChangePage {
+  final String? fromCursor;
+  final String nextCursor;
+  final bool hasMore;
+  final List<FormChange> changes;
+
+  FormChangePage._(
+      this.fromCursor, this.nextCursor, this.hasMore, this.changes);
+
+  factory FormChangePage.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..message(
+          'form_changes', {'fromCursor', 'nextCursor', 'hasMore', 'changes'});
+    final from = reader.json['fromCursor'] == null
+        ? null
+        : reader.text('fromCursor', maxLength: 2048);
+    final next = reader.text('nextCursor', maxLength: 2048);
+    final more = reader.boolean('hasMore');
+    final changes = reader.list('changes').map(FormChange.fromJson).toList();
+    if (next == from && (more || changes.isNotEmpty)) {
+      throw const FormatException('Form change page must advance its cursor');
+    }
+    return FormChangePage._(from, next, more, List.unmodifiable(changes));
+  }
+
+  JsonObject toJson() => {
+        'type': 'form_changes',
+        'protocolVersion': protocolVersion,
+        'fromCursor': fromCursor,
+        'nextCursor': nextCursor,
+        'hasMore': hasMore,
+        'changes': changes.map((change) => change.toJson()).toList(),
+      };
+}
+
 /// Links a revised upload to the reviewed server revision and return command.
 final class Correction {
   final String commandId;

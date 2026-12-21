@@ -1,6 +1,6 @@
 # Submission synchronization coordinator
 
-The Dart core implements one bounded upload pass, independent of Flutter and the backend. It operates on already persisted immutable submission operations. The wire payload, IDs and receipts follow the [draft JSON protocol](PROTOCOL.md). The coordinator has no runtime package dependencies.
+The Dart core implements one bounded upload pass, independent of Flutter and the backend. It operates on already persisted immutable submission operations. The wire payload, IDs and receipts follow the [draft JSON protocol](PROTOCOL.md). The coordinator remains independent of the form schema validator and concrete platform adapters.
 
 ## Bind adapters to an authenticated scope
 

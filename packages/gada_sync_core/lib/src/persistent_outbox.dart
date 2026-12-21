@@ -1,6 +1,8 @@
 import 'dart:math';
 
 import 'protocol.dart';
+import 'json_equality.dart';
+import 'form_validation.dart';
 import 'submission_sync.dart';
 
 /// Bounded exponential backoff. Jitter spreads concurrent devices' requests.
@@ -321,6 +323,22 @@ String _secureUuid() {
 /// Implementations must provide atomic commit/rollback. Returned records cannot
 /// be mutated. Queries must respect current records, status and due times.
 abstract interface class SubmissionQueueTransaction {
+  // Form definitions and cursor share the same scope and transaction as drafts
+  // and the queue. Implementations retain immutable historical versions.
+  Future<String?> readFormCursor();
+  Future<void> writeFormCursor(String cursor);
+  Future<FormAvailability?> findFormAvailability(String formId);
+  Future<void> putFormAvailability(
+      String formId, FormAvailability availability);
+  Future<FormDefinition?> findFormDefinition(String formId, int version);
+  Future<FormDefinition?> findLatestFormDefinition(String formId);
+  Future<void> putFormDefinition(FormDefinition definition);
+
+  /// Latest available definitions ordered by form ID, strictly after the
+  /// supplied cursor. Return at most [limit] rows.
+  Future<List<FormDefinition>> readAvailableForms(int limit,
+      {String? afterFormId});
+
   Future<QueuedSubmission?> findOperation(String operationId);
   Future<QueuedSubmission?> findCurrent(String clientId);
   Future<SubmissionDraft?> findDraft(String operationId);
@@ -336,8 +354,11 @@ abstract interface class SubmissionQueueTransaction {
   Future<void> deleteDraft(String operationId);
 
   /// Current pending records due by [now], in deterministic order by due time,
-  /// enqueue time and operation ID. Never return more than [limit].
+  /// enqueue time and operation ID. Exclude deleted/revoked or missing forms
+  /// and missing pinned versions. Never return more than [limit].
   Future<List<QueuedSubmission>> readReady(DateTime now, int limit);
+
+  /// Earliest due time among operations whose pinned form is still eligible.
   Future<DateTime?> nextPendingAttemptAt();
 
   /// Upsert by operation ID. Enforce at most one current operation per client
@@ -409,6 +430,30 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     }
   }
 
+  Future<FormDefinition> _requireForm(
+      SubmissionQueueTransaction tx, String formId, int version,
+      {bool newRecord = false}) async {
+    final status = await tx.findFormAvailability(formId);
+    if (status != FormAvailability.available &&
+        (newRecord || status != FormAvailability.archived)) {
+      throw StateError('Form is unavailable for this operation');
+    }
+    final definition = await tx.findFormDefinition(formId, version);
+    if (definition == null ||
+        (newRecord &&
+            (await tx.findLatestFormDefinition(formId))?.version != version)) {
+      throw StateError('Required form version is unavailable');
+    }
+    return definition;
+  }
+
+  Future<void> _validateUpload(
+      SubmissionQueueTransaction tx, SubmissionUpload upload) async {
+    final definition =
+        await _requireForm(tx, upload.formId, upload.formVersion);
+    FormResponseValidator(definition).requireValid(upload.data);
+  }
+
   /// Create an incomplete JSON response. Both IDs are reserved durably before
   /// returning, and the draft is excluded from synchronization.
   Future<SubmissionDraft> createDraft(
@@ -417,6 +462,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
           JsonObject data = const {},
           DateTime? collectedAt}) =>
       _transaction(_store, (tx) async {
+        await _requireForm(tx, formId, formVersion, newRecord: true);
         final clientId = _generateId();
         if (await tx.findCurrent(clientId) != null) {
           throw StateError('Generated client ID already exists');
@@ -476,6 +522,9 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
   Future<SubmissionDraft> _createDraft(
       SubmissionQueueTransaction tx, SubmissionUpload candidate,
       {String? replacesOperationId}) async {
+    final definition =
+        await _requireForm(tx, candidate.formId, candidate.formVersion);
+    FormResponseValidator(definition);
     await _assertNoDraft(tx, candidate);
     if (candidate.clientId == candidate.operationId ||
         await tx.findOperation(candidate.operationId) != null) {
@@ -503,7 +552,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
   Future<SubmissionDraft> _requireDraft(
       SubmissionQueueTransaction tx, SubmissionDraft expected) async {
     final stored = await tx.findDraft(expected.operationId);
-    if (stored == null || !_sameJson(stored.toJson(), expected.toJson())) {
+    if (stored == null || !sameJson(stored.toJson(), expected.toJson())) {
       throw StateError('Draft changed or is no longer editable; reload it');
     }
     return stored;
@@ -514,6 +563,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
           SubmissionDraft expected, JsonObject data) =>
       _transaction(_store, (tx) async {
         final stored = await _requireDraft(tx, expected);
+        await _requireForm(tx, stored.formId, stored.formVersion);
         final edited = SubmissionDraft._(
             SubmissionUpload.fromJson({
               ...stored._candidate.toJson(),
@@ -532,7 +582,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       _transaction(_store, (tx) async {
         final existing = await tx.findOperation(expected.operationId);
         if (existing != null) {
-          if (!_sameJson(
+          if (!sameJson(
               existing.upload.toJson(), expected._candidate.toJson())) {
             throw StateError('The queued operation differs from this draft');
           }
@@ -563,13 +613,14 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       SubmissionQueueTransaction tx, SubmissionUpload upload) async {
     final existing = await tx.findOperation(upload.operationId);
     if (existing != null) {
-      if (!_sameJson(existing.upload.toJson(), upload.toJson())) {
+      if (!sameJson(existing.upload.toJson(), upload.toJson())) {
         throw StateError(
             'Operation ID already belongs to different submission data');
       }
       return existing;
     }
     await _assertNoDraft(tx, upload);
+    await _validateUpload(tx, upload);
     final current = await tx.findCurrent(upload.clientId);
     if (current != null) {
       if (current.state != QueuedSubmissionState.accepted ||
@@ -601,13 +652,13 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
         previous.state != QueuedSubmissionState.failed ||
         previous.upload.clientId != replacement.clientId ||
         previous.upload.formId != replacement.formId ||
-        !_sameJson(previous.upload.correction?.toJson(),
+        !sameJson(previous.upload.correction?.toJson(),
             replacement.correction?.toJson())) {
       throw StateError('Replacement must match the failed record');
     }
     if (existing != null) {
       if (!previous.isCurrent &&
-          _sameJson(existing.upload.toJson(), replacement.toJson())) {
+          sameJson(existing.upload.toJson(), replacement.toJson())) {
         return existing;
       }
       throw StateError('Replacement must use a new operation ID');
@@ -616,6 +667,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       throw StateError('Resolve the current record instead');
     }
     await _assertNoDraft(tx, replacement);
+    await _validateUpload(tx, replacement);
     await tx.put(previous._historical());
     final entry = QueuedSubmission.pending(replacement, _now());
     await tx.put(entry);
@@ -644,23 +696,6 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       }
     });
   }
-}
-
-/// Equality of JSON values independent of object-key insertion order.
-bool _sameJson(Object? a, Object? b) {
-  if (a is Map<String, Object?> && b is Map<String, Object?>) {
-    return a.length == b.length &&
-        a.entries.every((entry) =>
-            b.containsKey(entry.key) && _sameJson(entry.value, b[entry.key]));
-  }
-  if (a is List<Object?> && b is List<Object?>) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (!_sameJson(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  return a == b;
 }
 
 final class _PersistentUploadSession
@@ -697,6 +732,8 @@ final class _PersistentUploadSession
       }
       final result = <QueuedSubmission>[];
       for (final entry in entries) {
+        await _outbox._requireForm(
+            tx, entry.upload.formId, entry.upload.formVersion);
         final attempt = entry._reserve(
             now.add(_outbox.retryPolicy.delayForAttempt(entry.attempts + 1)));
         await tx.put(attempt);
@@ -726,7 +763,7 @@ final class _PersistentUploadSession
           !entry.isCurrent ||
           entry.state != QueuedSubmissionState.pending ||
           reserved[upload.operationId] != entry.attempts ||
-          !_sameJson(entry.upload.toJson(), upload.toJson())) {
+          !sameJson(entry.upload.toJson(), upload.toJson())) {
         throw StateError(
             'Reserved operation changed or no longer belongs to the session');
       }
