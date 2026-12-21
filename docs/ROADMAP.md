@@ -35,9 +35,9 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 - [x] Define scoped submission storage and transport interfaces with explicit atomic receipt transactions and an exclusive upload-session contract. See `docs/SUBMISSION_SYNC.md`.
 - [x] Persist immutable caller-provided client record and operation IDs before upload and reject changed payloads under the same ID. The persistent outbox tests verify idempotent enqueue and reopening from disk.
-- [ ] Create SDK-generated client/operation IDs at draft creation and deliberate resubmission.
+- [x] Create SDK-generated client/operation IDs at draft creation and deliberate resubmission. Random UUIDv4 identifiers are persisted at draft creation. Correction and replacement drafts preserve the client ID and reserve a fresh operation ID.
 - [x] Persist queued revisions, current/history identity and verified receipt state through the core storage contract. Preserve failed operations and accepted revision history.
-- [ ] Implement durable draft creation and editing separately from queued operation snapshots.
+- [x] Implement durable draft creation and editing separately from queued operation snapshots. Atomic promotion, optimistic editing, restart recovery, scoped listing and discard are covered by disk-backed tests. See `docs/PERSISTENT_OUTBOX.md`.
 - [x] Implement a bounded upload pass with explicit transport deadline and throttling/retry hints. The coordinator exposes a confirmed transaction outcome and handles missing, rejected and invalid responses.
 - [x] Persist retry eligibility and attempt reservations before network I/O, with capped exponential backoff, jitter, server retry hints and explicit failed-record replacement. See `docs/PERSISTENT_OUTBOX.md`. All 52 Dart tests and independent protocol/schema checks passed locally, including 14 outbox tests.
 - [ ] Enforce deadlines and cancellation in real HTTP adapters and invoke the coordinator from Flutter lifecycle/connectivity scheduling.

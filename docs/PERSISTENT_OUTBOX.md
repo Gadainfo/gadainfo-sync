@@ -2,9 +2,29 @@
 
 `PersistentSubmissionOutbox` implements the core queue behavior using a replaceable `SubmissionQueuePersistence` adapter. The core remains platform independent and has no runtime package dependencies. The production Flutter adapter will provide encrypted SQLite, crash-recoverable upload ownership and short database transactions. The disk-backed tests in this repository use temporary fictional data and verify the queue record format and restart behavior.
 
+## Create, edit and submit drafts
+
+The outbox can manage drafts directly. It generates random UUIDv4 client and operation IDs using Dart's secure random source. A new logical record gets both IDs at creation. Its client ID persists across corrections or deliberate replacements, while each new draft reserves a fresh operation ID. The form version and collection timestamp are pinned when the draft is created and remain available on reopening.
+
+```dart
+final outbox = PersistentSubmissionOutbox(persistence: persistence);
+var draft = await outbox.createDraft(
+  formId: 'demo-attendance',
+  formVersion: 1,
+);
+draft = await outbox.saveDraft(draft, {'attendance': 'present'});
+final queued = await outbox.submitDraft(draft);
+```
+
+`SubmissionDraft` is an immutable snapshot of editable local state, including JSON data, the pinned definition identity, edit version and update timestamp. Drafts may contain incomplete answers. `saveDraft`, `submitDraft` and `discardDraft` take the last saved snapshot so concurrent edits cannot overwrite newer work. Update the application's snapshot after each successful save. Call `findDraft(operationId)` or `listDrafts(formId: ..., limit: ..., afterOperationId: ...)` to restore the editor after reopening. Listing is ordered by operation ID and uses exclusive cursor pagination. `discardDraft` removes only the editable local draft.
+
+Submission atomically removes the draft and writes the immutable operation. If it fails before commit the draft remains editable. If confirmation of commit is lost, look up its operation ID or retry the same submitted snapshot. If creating or editing a draft has an uncertain outcome, reload the saved drafts before repeating the action. An unfinished draft is never selected for upload. The core checks valid JSON and wire fields. Full validation against the pinned response schema is a forthcoming milestone.
+
+A locally accepted record can be edited using `createCorrectionDraft(clientId, correction: correction)` with its current accepted base revision and the return command ID. A permanently rejected current operation can be edited using `createReplacementDraft(operationId)`. Each starts from a copy of the previous data, preserves the logical client ID and form version, and reserves a distinct operation ID. A replacement also preserves any correction identity. The previous receipt remains intact. One editable draft may exist per client ID. Competing direct enqueue or replacement operations are rejected while that draft exists. Server authorization, receipt-driven retention, command delivery and restoration of a purged correction snapshot are upcoming work.
+
 ## Queue operations
 
-Applications create a valid immutable `SubmissionUpload` with a stable `clientId` and a unique `operationId`, then call `enqueue`. The queue persists the operation before it can be sent. Re-enqueueing the identical operation is idempotent; reusing its ID with different data fails. A client record has one current operation. A correction advances a locally known accepted revision, while a correction restored on a new device is still authorized by the remote server. A permanently rejected record is preserved with its receipt and can be deliberately replaced with an operation carrying a new ID and the same logical record and correction identity. The previous operation remains history.
+Applications integrating existing records may also supply a valid immutable `SubmissionUpload` with a stable `clientId` and a unique `operationId`, then call `enqueue`. The queue persists the operation before it can be sent. Re-enqueueing the identical operation is idempotent; reusing its ID with different data fails. A client record has one current operation. A correction advances a locally known accepted revision, while a correction restored on a new device is still authorized by the remote server. A permanently rejected record is preserved with its receipt and can be deliberately replaced with an operation carrying a new ID and the same logical record and correction identity. The previous operation remains history.
 
 ```dart
 final outbox = PersistentSubmissionOutbox(persistence: persistence);
@@ -37,6 +57,6 @@ A receipt commit is atomic across the batch. If confirmation of that commit is l
 
 ## Persistence requirements
 
-Implement `SubmissionQueuePersistence` for one `SyncScope`. Transactions provide `findOperation`, `findCurrent`, `readReady`, `nextPendingAttemptAt` and `put`. The adapter must enforce atomic transactions, one current operation per client record, and deterministic ready queries ordered by due time, enqueue time and operation ID. `withUploadLock` must serialize sessions for the scope and reject stale writes after lease loss. Database transactions must remain short and take place outside network I/O. The queue validates scope and reserved attempt identity before applying any outcome. Device-time changes affect local retry eligibility; server authorization and deduplication remain authoritative.
+Implement `SubmissionQueuePersistence` for one `SyncScope`. Transactions provide `findOperation`, `findCurrent`, `readReady`, `nextPendingAttemptAt` and `put` for queued operations, together with `findDraft`, `findDraftForClient`, `readDrafts`, `putDraft` and `deleteDraft` for editable drafts. Draft and queue writes must share the same atomic transaction and scope. The adapter must enforce unique draft operation IDs, one draft per client ID, and exclusion of an operation ID from both draft and queue storage simultaneously. Store versioned `SubmissionDraft.toJson()` values and reconstruct them with `SubmissionDraft.fromJson`. Existing queue records retain their original storage format. The adapter must enforce atomic transactions, one current operation per client record, and deterministic ready queries ordered by due time, enqueue time and operation ID. `withUploadLock` must serialize sessions for the scope and reject stale writes after lease loss. Database transactions must remain short and take place outside network I/O. The queue validates scope and reserved attempt identity before applying any outcome. Device-time changes affect local retry eligibility; server authorization and deduplication remain authoritative.
 
 Test adapters can serialize queue entries to a temporary file. For user records, implement the platform's encrypted persistent storage, secure key handling and scoped credential lifecycle. Do not hold a write transaction while sending HTTP requests.

@@ -243,12 +243,97 @@ final class QueuedSubmission {
       receipt: result);
 }
 
+/// An editable local JSON record. The candidate operation ID is reserved at
+/// creation and becomes immutable when the draft is promoted to the outbox.
+final class SubmissionDraft {
+  final SubmissionUpload _candidate;
+  final int editVersion;
+  final DateTime updatedAt;
+  final String? replacesOperationId;
+
+  SubmissionDraft._(this._candidate, this.editVersion, this.updatedAt,
+      this.replacesOperationId);
+
+  String get operationId => _candidate.operationId;
+  String get clientId => _candidate.clientId;
+  String get formId => _candidate.formId;
+  int get formVersion => _candidate.formVersion;
+  String get collectedAt => _candidate.collectedAt;
+  JsonObject get data => _candidate.data;
+  Correction? get correction => _candidate.correction;
+
+  factory SubmissionDraft.fromJson(JsonObject json) {
+    const fields = {
+      'formatVersion',
+      'candidate',
+      'editVersion',
+      'updatedAt',
+      'replacesOperationId'
+    };
+    final version = json['editVersion'];
+    final replacement = json['replacesOperationId'];
+    if (json['formatVersion'] != 1 ||
+        json.length != fields.length ||
+        !json.keys.toSet().containsAll(fields) ||
+        version is! int ||
+        version < 1 ||
+        (replacement != null && replacement is! String)) {
+      throw const FormatException('Invalid draft format');
+    }
+    final candidate = SubmissionUpload.fromJson(json['candidate']);
+    if (candidate.clientId == candidate.operationId) {
+      throw const FormatException(
+          'Draft requires distinct client and operation IDs');
+    }
+    if (replacement is String) {
+      // Validate the predecessor ID with the same wire model as other IDs.
+      SubmissionUpload.fromJson(
+          {...candidate.toJson(), 'operationId': replacement});
+      if (replacement == candidate.operationId) {
+        throw const FormatException('Draft cannot replace its own operation');
+      }
+    }
+    return SubmissionDraft._(candidate, version,
+        QueuedSubmission._date(json['updatedAt']), replacement as String?);
+  }
+
+  JsonObject toJson() => {
+        'formatVersion': 1,
+        'candidate': _candidate.toJson(),
+        'editVersion': editVersion,
+        'updatedAt': updatedAt.toIso8601String(),
+        'replacesOperationId': replacesOperationId,
+      };
+}
+
+String _secureUuid() {
+  final random = Random.secure();
+  final bytes = List.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex =
+      bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+}
+
 /// Transactional record access for an installation-scoped persistent store.
 /// Implementations must provide atomic commit/rollback. Returned records cannot
 /// be mutated. Queries must respect current records, status and due times.
 abstract interface class SubmissionQueueTransaction {
   Future<QueuedSubmission?> findOperation(String operationId);
   Future<QueuedSubmission?> findCurrent(String clientId);
+  Future<SubmissionDraft?> findDraft(String operationId);
+  Future<SubmissionDraft?> findDraftForClient(String clientId);
+
+  /// Return editable drafts in ascending operation-ID order, strictly after
+  /// [afterOperationId] when supplied, optionally restricted to [formId].
+  Future<List<SubmissionDraft>> readDrafts(int limit,
+      {String? afterOperationId, String? formId});
+
+  /// Enforce a unique draft operation ID and at most one draft per client ID.
+  Future<void> putDraft(SubmissionDraft draft);
+  Future<void> deleteDraft(String operationId);
 
   /// Current pending records due by [now], in deterministic order by due time,
   /// enqueue time and operation ID. Never return more than [limit].
@@ -274,24 +359,27 @@ abstract interface class SubmissionQueuePersistence {
 }
 
 /// Platform-independent durable queue behavior over an atomic storage adapter.
-/// The caller supplies immutable operation IDs before enqueueing. This class
-/// records attempt reservations prior to network I/O, so retry eligibility
+/// Drafts reserve SDK-generated IDs, and imported operations may supply IDs.
+/// The outbox records attempt reservations prior to network I/O, so retry eligibility
 /// remains known even when a process terminates before receiving a reply.
 final class PersistentSubmissionOutbox implements SubmissionOutbox {
   final SubmissionQueuePersistence _store;
   final SubmissionRetryPolicy retryPolicy;
   final DateTime Function() _clock;
+  final String Function() _generateId;
   @override
   final SyncScope scope;
 
   PersistentSubmissionOutbox(
       {required SubmissionQueuePersistence persistence,
       SubmissionRetryPolicy? retryPolicy,
-      DateTime Function()? clock})
+      DateTime Function()? clock,
+      String Function()? generateId})
       : _store = persistence,
         scope = persistence.scope,
         retryPolicy = retryPolicy ?? SubmissionRetryPolicy(),
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _generateId = generateId ?? _secureUuid;
 
   DateTime _now() => _clock().toUtc();
 
@@ -312,65 +400,227 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     });
   }
 
+  Future<void> _assertNoDraft(
+      SubmissionQueueTransaction tx, SubmissionUpload upload) async {
+    if (await tx.findDraft(upload.operationId) != null ||
+        await tx.findDraftForClient(upload.clientId) != null) {
+      throw StateError(
+          'An editable draft already reserves this record or operation');
+    }
+  }
+
+  /// Create an incomplete JSON response. Both IDs are reserved durably before
+  /// returning, and the draft is excluded from synchronization.
+  Future<SubmissionDraft> createDraft(
+          {required String formId,
+          required int formVersion,
+          JsonObject data = const {},
+          DateTime? collectedAt}) =>
+      _transaction(_store, (tx) async {
+        final clientId = _generateId();
+        if (await tx.findCurrent(clientId) != null) {
+          throw StateError('Generated client ID already exists');
+        }
+        return _createDraft(
+            tx,
+            SubmissionUpload.fromJson({
+              'clientId': clientId,
+              'operationId': _generateId(),
+              'formId': formId,
+              'formVersion': formVersion,
+              'collectedAt': (collectedAt ?? _now()).toUtc().toIso8601String(),
+              'data': data,
+            }));
+      });
+
+  /// Start a deliberate correction of a locally accepted revision. Command
+  /// authorization and restoration of purged records belong to command sync.
+  Future<SubmissionDraft> createCorrectionDraft(String clientId,
+          {required Correction correction}) =>
+      _transaction(_store, (tx) async {
+        final current = await tx.findCurrent(clientId);
+        if (current == null ||
+            current.state != QueuedSubmissionState.accepted ||
+            current.receipt?.revision != correction.baseRevision) {
+          throw StateError(
+              'Correction must target the current accepted revision');
+        }
+        return _createDraft(
+            tx,
+            SubmissionUpload.fromJson({
+              ...current.upload.toJson(),
+              'operationId': _generateId(),
+              'correction': correction.toJson(),
+            }));
+      });
+
+  /// Edit a permanently rejected current operation under a fresh ID.
+  Future<SubmissionDraft> createReplacementDraft(String operationId) =>
+      _transaction(_store, (tx) async {
+        final failed = await tx.findOperation(operationId);
+        if (failed == null ||
+            !failed.isCurrent ||
+            failed.state != QueuedSubmissionState.failed) {
+          throw StateError(
+              'Replacement must target the current failed operation');
+        }
+        return _createDraft(
+            tx,
+            SubmissionUpload.fromJson({
+              ...failed.upload.toJson(),
+              'operationId': _generateId(),
+            }),
+            replacesOperationId: operationId);
+      });
+
+  Future<SubmissionDraft> _createDraft(
+      SubmissionQueueTransaction tx, SubmissionUpload candidate,
+      {String? replacesOperationId}) async {
+    await _assertNoDraft(tx, candidate);
+    if (candidate.clientId == candidate.operationId ||
+        await tx.findOperation(candidate.operationId) != null) {
+      throw StateError('Generated operation ID already exists');
+    }
+    final draft = SubmissionDraft._(candidate, 1, _now(), replacesOperationId);
+    await tx.putDraft(draft);
+    return draft;
+  }
+
+  Future<SubmissionDraft?> findDraft(String operationId) =>
+      _transaction(_store, (tx) => tx.findDraft(operationId));
+
+  Future<List<SubmissionDraft>> listDrafts(
+      {int limit = 100, String? afterOperationId, String? formId}) {
+    if (limit < 1 || limit > maxBatchSize) {
+      throw RangeError.range(limit, 1, maxBatchSize);
+    }
+    return _transaction(
+        _store,
+        (tx) async => List.unmodifiable(await tx.readDrafts(limit,
+            afterOperationId: afterOperationId, formId: formId)));
+  }
+
+  Future<SubmissionDraft> _requireDraft(
+      SubmissionQueueTransaction tx, SubmissionDraft expected) async {
+    final stored = await tx.findDraft(expected.operationId);
+    if (stored == null || !_sameJson(stored.toJson(), expected.toJson())) {
+      throw StateError('Draft changed or is no longer editable; reload it');
+    }
+    return stored;
+  }
+
+  /// Save edited JSON using the last persisted snapshot as an optimistic lock.
+  Future<SubmissionDraft> saveDraft(
+          SubmissionDraft expected, JsonObject data) =>
+      _transaction(_store, (tx) async {
+        final stored = await _requireDraft(tx, expected);
+        final edited = SubmissionDraft._(
+            SubmissionUpload.fromJson({
+              ...stored._candidate.toJson(),
+              'data': data,
+            }),
+            stored.editVersion + 1,
+            _now(),
+            stored.replacesOperationId);
+        await tx.putDraft(edited);
+        return edited;
+      });
+
+  /// Atomically remove editable data and persist the immutable queue operation.
+  /// Retrying the same snapshot after a lost commit returns the saved operation.
+  Future<QueuedSubmission> submitDraft(SubmissionDraft expected) =>
+      _transaction(_store, (tx) async {
+        final existing = await tx.findOperation(expected.operationId);
+        if (existing != null) {
+          if (!_sameJson(
+              existing.upload.toJson(), expected._candidate.toJson())) {
+            throw StateError('The queued operation differs from this draft');
+          }
+          return existing;
+        }
+        final stored = await _requireDraft(tx, expected);
+        await tx.deleteDraft(stored.operationId);
+        final replacement = stored.replacesOperationId;
+        return replacement == null
+            ? _enqueue(tx, stored._candidate)
+            : _replaceFailed(tx, replacement, stored._candidate);
+      });
+
+  /// Explicitly discard an editable draft, leaving any previous receipts intact.
+  Future<void> discardDraft(SubmissionDraft expected) =>
+      _transaction(_store, (tx) async {
+        final stored = await _requireDraft(tx, expected);
+        await tx.deleteDraft(stored.operationId);
+      });
+
   /// Persist a new operation before it may be uploaded. Repeated enqueueing of
   /// the same immutable operation returns its existing state. Editing data
   /// requires a new operation ID, and only one current operation is allowed.
   Future<QueuedSubmission> enqueue(SubmissionUpload upload) =>
-      _transaction(_store, (tx) async {
-        final existing = await tx.findOperation(upload.operationId);
-        if (existing != null) {
-          if (!_sameJson(existing.upload.toJson(), upload.toJson())) {
-            throw StateError(
-                'Operation ID already belongs to different submission data');
-          }
-          return existing;
-        }
-        final current = await tx.findCurrent(upload.clientId);
-        if (current != null) {
-          if (current.state != QueuedSubmissionState.accepted ||
-              upload.correction == null ||
-              upload.formId != current.upload.formId ||
-              current.receipt?.revision != upload.correction!.baseRevision) {
-            throw StateError(
-                'Resolve the current record before queueing another operation');
-          }
-          await tx.put(current._historical());
-        }
-        final entry = QueuedSubmission.pending(upload, _now());
-        await tx.put(entry);
-        return entry;
-      });
+      _transaction(_store, (tx) => _enqueue(tx, upload));
+
+  Future<QueuedSubmission> _enqueue(
+      SubmissionQueueTransaction tx, SubmissionUpload upload) async {
+    final existing = await tx.findOperation(upload.operationId);
+    if (existing != null) {
+      if (!_sameJson(existing.upload.toJson(), upload.toJson())) {
+        throw StateError(
+            'Operation ID already belongs to different submission data');
+      }
+      return existing;
+    }
+    await _assertNoDraft(tx, upload);
+    final current = await tx.findCurrent(upload.clientId);
+    if (current != null) {
+      if (current.state != QueuedSubmissionState.accepted ||
+          upload.correction == null ||
+          upload.formId != current.upload.formId ||
+          current.receipt?.revision != upload.correction!.baseRevision) {
+        throw StateError(
+            'Resolve the current record before queueing another operation');
+      }
+      await tx.put(current._historical());
+    }
+    final entry = QueuedSubmission.pending(upload, _now());
+    await tx.put(entry);
+    return entry;
+  }
 
   /// Replace a permanently rejected operation after the user deliberately
   /// corrects it. Keep the failed operation and its receipt as history.
   Future<QueuedSubmission> replaceFailed(
           String operationId, SubmissionUpload replacement) =>
-      _transaction(_store, (tx) async {
-        final previous = await tx.findOperation(operationId);
-        final existing = await tx.findOperation(replacement.operationId);
-        if (previous == null ||
-            previous.state != QueuedSubmissionState.failed ||
-            previous.upload.clientId != replacement.clientId ||
-            previous.upload.formId != replacement.formId ||
-            !_sameJson(previous.upload.correction?.toJson(),
-                replacement.correction?.toJson())) {
-          throw StateError('Replacement must match the failed record');
-        }
-        if (existing != null) {
-          if (!previous.isCurrent &&
-              _sameJson(existing.upload.toJson(), replacement.toJson())) {
-            return existing;
-          }
-          throw StateError('Replacement must use a new operation ID');
-        }
-        if (!previous.isCurrent) {
-          throw StateError('Resolve the current record instead');
-        }
-        await tx.put(previous._historical());
-        final entry = QueuedSubmission.pending(replacement, _now());
-        await tx.put(entry);
-        return entry;
-      });
+      _transaction(
+          _store, (tx) => _replaceFailed(tx, operationId, replacement));
+
+  Future<QueuedSubmission> _replaceFailed(SubmissionQueueTransaction tx,
+      String operationId, SubmissionUpload replacement) async {
+    final previous = await tx.findOperation(operationId);
+    final existing = await tx.findOperation(replacement.operationId);
+    if (previous == null ||
+        previous.state != QueuedSubmissionState.failed ||
+        previous.upload.clientId != replacement.clientId ||
+        previous.upload.formId != replacement.formId ||
+        !_sameJson(previous.upload.correction?.toJson(),
+            replacement.correction?.toJson())) {
+      throw StateError('Replacement must match the failed record');
+    }
+    if (existing != null) {
+      if (!previous.isCurrent &&
+          _sameJson(existing.upload.toJson(), replacement.toJson())) {
+        return existing;
+      }
+      throw StateError('Replacement must use a new operation ID');
+    }
+    if (!previous.isCurrent) {
+      throw StateError('Resolve the current record instead');
+    }
+    await _assertNoDraft(tx, replacement);
+    await tx.put(previous._historical());
+    final entry = QueuedSubmission.pending(replacement, _now());
+    await tx.put(entry);
+    return entry;
+  }
 
   Future<QueuedSubmission?> findOperation(String operationId) =>
       _transaction(_store, (tx) => tx.findOperation(operationId));
