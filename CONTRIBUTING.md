@@ -17,7 +17,7 @@ A stable Dart SDK and Python 3.12 or compatible are required for the core and in
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install 'jsonschema[format]==4.25.1'
+python -m pip install -r tools/requirements.txt
 python tools/check_protocol.py
 cd packages/gada_sync_core
 dart pub get

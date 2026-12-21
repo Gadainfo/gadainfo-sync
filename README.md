@@ -4,6 +4,13 @@ An open-source, JSON-first synchronization toolkit for reliable offline data col
 
 **Status: early prerelease development.** The planned first consumer is the GadaInfo Flutter application, followed by specialized collection apps such as feedback kiosks.
 
+## Protocol and roadmap
+
+- [Development roadmap](docs/ROADMAP.md)
+- [Draft JSON synchronization protocol](docs/PROTOCOL.md)
+- [Pure Dart core package](packages/gada_sync_core/README.md)
+- [Changelog](CHANGELOG.md)
+
 ## Get involved
 
 - Read the [contribution guide](CONTRIBUTING.md) and [project governance](GOVERNANCE.md).
