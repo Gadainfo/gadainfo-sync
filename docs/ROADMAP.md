@@ -62,9 +62,10 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [ ] Remove orphaned attachments and handle secure local deletion and compaction in the encrypted platform adapter.
 - [x] Return-to-draft includes reason, affected JSON Pointer fields and due date, retaining the original form version. A narrowly scoped authorized snapshot can recover a purged or unavailable local payload. Server-side revision history remains part of API integration.
 - [x] Resubmit corrections under the same record ID with a fresh operation ID, return command ID and expected base revision. Local stale commands and overlapping drafts are protected; accepted revisions are acknowledged individually.
-- [ ] Coordinate multiple devices, reassignments, overlapping commands, command cancellation, duplicate delivery and stale local state. Tests cover offline editing, pending corrections and command/receipt interruption.
+- [x] Implement durable withdrawal of unexecuted commands, including pre-delivery cancellation, deferred targets, simultaneous target delivery, acknowledgement races and backward-compatible ledger reads. Protect applied effects and collector edits. See `docs/SERVER_COMMANDS.md`.
+- [ ] Coordinate multiple devices, reassignments, cancellation of applied corrections and authoritative stale-revision enforcement in the server integration. Local overlap, replay, unexecuted withdrawal and stale-record protection are tested.
 - [ ] Add authorized form archive and refresh, dataset refresh, approval/lock and access revocation commands only after their semantics are defined and tested.
-- [ ] Expose commands and their outcomes through status streams so applications display user-friendly review requests and administrators can see actual execution.
+- [x] Expose local command outcome history, scoped status streams, open review draft counts, pending acknowledgement counts and command coordinator phases for application review and status UI. The server-side administrator activity view remains part of Phase 5.
 
 ## Phase 4 — Flutter integration package
 

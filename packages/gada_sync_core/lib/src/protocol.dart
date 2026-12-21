@@ -771,7 +771,45 @@ final class CorrectionReview {
       {'reason': reason, 'fields': fields, if (dueAt != null) 'dueAt': dueAt};
 }
 
-enum ServerCommandAction { deleteSubmission, returnToDraft }
+enum ServerCommandAction { deleteSubmission, returnToDraft, cancelCommand }
+
+/// Record identity bound to a command, without review text or response data.
+final class CommandAddress {
+  final String clientId;
+  final String submissionId;
+  final int expectedRevision;
+  final ServerCommandAction action;
+
+  CommandAddress._(
+      this.clientId, this.submissionId, this.expectedRevision, this.action);
+
+  factory CommandAddress.fromJson(Object? value) {
+    final reader = _Reader(value);
+    reader.keys({'clientId', 'submissionId', 'expectedRevision', 'action'});
+    final action = switch (reader.json['action']) {
+      'delete_submission' => ServerCommandAction.deleteSubmission,
+      'return_to_draft' => ServerCommandAction.returnToDraft,
+      'cancel_command' => ServerCommandAction.cancelCommand,
+      _ => throw const FormatException('Unsupported command address'),
+    };
+    return CommandAddress._(
+        reader.uuid('clientId'),
+        reader.text('submissionId'),
+        reader.version('expectedRevision'),
+        action);
+  }
+
+  JsonObject toJson() => {
+        'clientId': clientId,
+        'submissionId': submissionId,
+        'expectedRevision': expectedRevision,
+        'action': switch (action) {
+          ServerCommandAction.deleteSubmission => 'delete_submission',
+          ServerCommandAction.returnToDraft => 'return_to_draft',
+          ServerCommandAction.cancelCommand => 'cancel_command',
+        },
+      };
+}
 
 /// A bounded command addressed to one specific accepted record revision.
 final class ServerCommand {
@@ -786,6 +824,11 @@ final class ServerCommand {
   final List<String> fields;
   final String? dueAt;
   final CorrectionSnapshot? snapshot;
+  final String? targetCommandId;
+  final CommandAddress? cancellationTarget;
+
+  CommandAddress get address =>
+      CommandAddress._(clientId, submissionId, expectedRevision, action);
 
   ServerCommand._(
     this._json,
@@ -799,6 +842,8 @@ final class ServerCommand {
     this.fields = const [],
     this.dueAt,
     this.snapshot,
+    this.targetCommandId,
+    this.cancellationTarget,
   });
 
   CorrectionReview? get review =>
@@ -854,6 +899,22 @@ final class ServerCommand {
               ? CorrectionSnapshot.fromJson(reader.json['snapshot'])
               : null,
         );
+      case 'cancel_command':
+        reader.keys({...common, 'targetCommandId', 'targetAction'});
+        final targetId = reader.uuid('targetCommandId');
+        final target = CommandAddress.fromJson({
+          'clientId': clientId,
+          'submissionId': submissionId,
+          'expectedRevision': revision,
+          'action': reader.json['targetAction'],
+        });
+        if (targetId == commandId ||
+            target.action == ServerCommandAction.cancelCommand) {
+          throw const FormatException('Invalid cancellation target');
+        }
+        return ServerCommand._(reader.json, commandId, clientId, submissionId,
+            revision, issuedAt, ServerCommandAction.cancelCommand,
+            targetCommandId: targetId, cancellationTarget: target);
       default:
         throw const FormatException('Unsupported server command');
     }

@@ -415,6 +415,19 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   }
 
   @override
+  Future<List<CommandLedgerEntry>> readCommands(int limit,
+      {String? afterCommandId, CommandReceiptStatus? status}) async {
+    final result = commands.values
+        .where((entry) =>
+            (afterCommandId == null ||
+                entry.commandId.compareTo(afterCommandId) > 0) &&
+            (status == null || entry.receipt.status == status))
+        .toList()
+      ..sort((a, b) => a.commandId.compareTo(b.commandId));
+    return result.take(limit).toList();
+  }
+
+  @override
   Future<List<CommandLedgerEntry>> readPendingCommandReceipts(int limit) async {
     final pending = commands.values
         .where((entry) => entry.pendingAcknowledgement)
@@ -460,6 +473,15 @@ final class DiskTransaction implements SubmissionQueueTransaction {
     return SubmissionQueueStatus(
         observedAt: now,
         draftCount: drafts.length,
+        reviewDraftCount:
+            drafts.values.where((draft) => draft.review != null).length,
+        pendingCommandAcknowledgementCount: commands.values
+            .where((entry) => entry.pendingAcknowledgement)
+            .length,
+        deferredCommandCount: commands.values
+            .where((entry) =>
+                entry.receipt.status == CommandReceiptStatus.deferred)
+            .length,
         readyCount: ready,
         retryScheduledCount: retry,
         blockedCount: blocked,

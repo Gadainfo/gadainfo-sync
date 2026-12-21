@@ -72,6 +72,41 @@ final class CommandSyncResult {
   final CommandPullResult pull;
   final CommandAcknowledgementResult acknowledgements;
   const CommandSyncResult._(this.pull, this.acknowledgements);
+
+  /// Aggregate telemetry without record IDs, review text or payloads.
+  JsonObject toDiagnostics() => {
+        'pullStatus': pull.status.name,
+        'receivedCount': pull.receivedCount,
+        'appliedCount': pull.appliedCount,
+        'alreadyAppliedCount': pull.alreadyAppliedCount,
+        'deferredCount': pull.deferredCount,
+        'rejectedCount': pull.rejectedCount,
+        'acknowledgementStatus': acknowledgements.status.name,
+        'acknowledgementAttemptedCount': acknowledgements.attemptedCount,
+        'acknowledgementConfirmedCount': acknowledgements.confirmedCount,
+      };
+}
+
+enum CommandSyncPhase {
+  idle,
+  downloading,
+  applying,
+  readingReceipts,
+  acknowledging,
+  committingAcknowledgements
+}
+
+/// Transient activity for one command coordinator. Durable outcomes are read
+/// from the scoped outbox, including after the process restarts.
+final class CommandSyncActivity {
+  final CommandSyncPhase phase;
+  final CommandSyncResult? lastPass;
+  const CommandSyncActivity._(this.phase, this.lastPass);
+  bool get isSyncing => phase != CommandSyncPhase.idle;
+  JsonObject toDiagnostics() => {
+        'phase': phase.name,
+        'lastPass': lastPass?.toDiagnostics(),
+      };
 }
 
 /// Download a bounded batch and flush a bounded set of pending acknowledgements.
@@ -84,6 +119,11 @@ final class ServerCommandCoordinator {
   final int batchSize;
   final Duration requestTimeout;
   Future<CommandSyncResult>? _inFlight;
+  final _activityChanges = StreamController<CommandSyncActivity>.broadcast();
+  CommandSyncActivity _activity =
+      const CommandSyncActivity._(CommandSyncPhase.idle, null);
+  bool _closed = false;
+  Future<void>? _closing;
 
   ServerCommandCoordinator(
       {required PersistentSubmissionOutbox outbox,
@@ -111,16 +151,50 @@ final class ServerCommandCoordinator {
     if (!_scopeMatches) throw StateError('Command scope changed');
   }
 
+  CommandSyncActivity get activity => _activity;
+
+  Stream<CommandSyncActivity> watchActivity() => Stream.multi((controller) {
+        final subscription = _activityChanges.stream
+            .listen(controller.add, onDone: controller.close);
+        controller.onCancel = subscription.cancel;
+        controller.add(_activity);
+      }, isBroadcast: true);
+
+  void _setPhase(CommandSyncPhase phase, {CommandSyncResult? result}) {
+    _activity = CommandSyncActivity._(phase, result ?? _activity.lastPass);
+    if (!_activityChanges.isClosed) _activityChanges.add(_activity);
+  }
+
   Future<CommandSyncResult> syncOnce() {
+    if (_closed) {
+      return Future.error(StateError('Command coordinator is closed'));
+    }
     final running = _inFlight;
     if (running != null) return running;
     final future = Future<CommandSyncResult>.microtask(() async {
       final pull = await _pull();
       final acknowledgements = await _acknowledge();
       return CommandSyncResult._(pull, acknowledgements);
+    }).then((result) {
+      _setPhase(CommandSyncPhase.idle, result: result);
+      return result;
     }).whenComplete(() => _inFlight = null);
     _inFlight = future;
+    _setPhase(CommandSyncPhase.downloading);
     return future;
+  }
+
+  /// Prevent new passes and allow an active bounded pass to settle.
+  /// The transport adapter remains responsible for deadlines and scope fencing.
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    _closed = true;
+    try {
+      await _inFlight;
+    } finally {
+      unawaited(_activityChanges.close());
+    }
   }
 
   Future<CommandPullResult> _pull() async {
@@ -147,11 +221,45 @@ final class ServerCommandCoordinator {
     if (batch.commands.isEmpty) {
       return const CommandPullResult._(CommandSyncStatus.idle);
     }
+    _setPhase(CommandSyncPhase.applying);
     try {
       final receipts = await _outbox._transaction(_outbox._store, (tx) async {
         _assertScope();
         final outcomes = <CommandReceipt>[];
+        // Validate and enrich older ledger entries before withdrawals in this
+        // batch are evaluated. Never execute a target to discover its address.
+        final byId = {
+          for (final command in batch.commands) command.commandId: command
+        };
         for (final command in batch.commands) {
+          final stored = await tx.findCommand(command.commandId);
+          if (stored != null && stored.address == null) {
+            if (stored.digest != commandDigest(command)) {
+              throw const FormatException(
+                  'Command ID has different immutable content');
+            }
+            await tx.putCommand(CommandLedgerEntry(
+                digest: stored.digest,
+                address: command.address,
+                receipt: stored.receipt,
+                pendingAcknowledgement: stored.pendingAcknowledgement,
+                updatedAt: stored.updatedAt));
+          }
+        }
+        // A withdrawal delivered in the same batch must win over its target.
+        for (final command in [
+          ...batch.commands.where(
+              (item) => item.action == ServerCommandAction.cancelCommand),
+          ...batch.commands.where(
+              (item) => item.action != ServerCommandAction.cancelCommand),
+        ]) {
+          final target = byId[command.targetCommandId];
+          if (target != null &&
+              !sameJson(target.address.toJson(),
+                  command.cancellationTarget!.toJson())) {
+            throw const FormatException(
+                'Cancellation target differs from command in batch');
+          }
           outcomes.add(await _applyCommand(tx, command));
         }
         _assertScope();
@@ -174,14 +282,23 @@ final class ServerCommandCoordinator {
       SubmissionQueueTransaction tx, ServerCommand command) async {
     final digest = commandDigest(command);
     final previous = await tx.findCommand(command.commandId);
-    if (previous != null && previous.digest != digest) {
+    if (previous != null &&
+        ((previous.digest != null && previous.digest != digest) ||
+            (previous.address != null &&
+                !sameJson(
+                    previous.address!.toJson(), command.address.toJson())))) {
       throw const FormatException('Command ID has different immutable content');
     }
     final CommandReceipt receipt;
     if (previous != null &&
         previous.receipt.status != CommandReceiptStatus.deferred) {
-      if (previous.pendingAcknowledgement) return previous.receipt;
-      receipt = previous.receipt.status == CommandReceiptStatus.applied
+      if (previous.pendingAcknowledgement &&
+          previous.digest != null &&
+          previous.address != null) {
+        return previous.receipt;
+      }
+      receipt = previous.receipt.status == CommandReceiptStatus.applied &&
+              !previous.pendingAcknowledgement
           ? _receipt(command, 'already_applied')
           : previous.receipt;
     } else {
@@ -189,10 +306,55 @@ final class ServerCommandCoordinator {
     }
     await tx.putCommand(CommandLedgerEntry(
         digest: digest,
+        address: command.address,
         receipt: receipt,
         pendingAcknowledgement: true,
         updatedAt: _outbox._now()));
     return receipt;
+  }
+
+  Future<CommandReceipt> _cancelCommand(
+      SubmissionQueueTransaction tx, ServerCommand command) async {
+    final targetId = command.targetCommandId!;
+    final targetAddress = command.cancellationTarget!;
+    final previous = await tx.findCommand(targetId);
+    if (previous != null) {
+      if (previous.address == null) {
+        if (previous.receipt.status != CommandReceiptStatus.deferred) {
+          return _receipt(command, 'rejected', code: 'target_already_resolved');
+        }
+        // An older ledger lacks the address. Wait for its immutable command
+        // to be redelivered before validating a withdrawal.
+        return _receipt(command, 'deferred',
+            code: 'target_identity_unavailable');
+      }
+      if (!sameJson(previous.address!.toJson(), targetAddress.toJson())) {
+        return _receipt(command, 'rejected', code: 'target_identity_mismatch');
+      }
+      if (previous.receipt.status != CommandReceiptStatus.deferred) {
+        if (previous.toStatus().cancelled) return _receipt(command, 'applied');
+        return _receipt(command, 'rejected', code: 'target_already_resolved');
+      }
+    }
+    if ((await tx.findDraftForClient(command.clientId))
+                ?.correction
+                ?.commandId ==
+            targetId ||
+        (await tx.findCurrent(command.clientId))?.correction?.commandId ==
+            targetId) {
+      return _receipt(command, 'rejected', code: 'target_already_resolved');
+    }
+    await tx.putCommand(CommandLedgerEntry(
+        digest: previous?.digest,
+        address: targetAddress,
+        receipt: CommandReceipt.fromJson({
+          'commandId': targetId,
+          'status': 'rejected',
+          'code': 'command_cancelled',
+        }),
+        pendingAcknowledgement: true,
+        updatedAt: _outbox._now()));
+    return _receipt(command, 'applied');
   }
 
   CommandReceipt _receipt(ServerCommand command, String status,
@@ -205,6 +367,9 @@ final class ServerCommandCoordinator {
 
   Future<CommandReceipt> _execute(
       SubmissionQueueTransaction tx, ServerCommand command) async {
+    if (command.action == ServerCommandAction.cancelCommand) {
+      return _cancelCommand(tx, command);
+    }
     final current = await tx.findCurrent(command.clientId);
     if (current != null && current.state != QueuedSubmissionState.accepted) {
       return _receipt(command, 'deferred', code: 'local_work_pending');
@@ -281,6 +446,7 @@ final class ServerCommandCoordinator {
       return const CommandAcknowledgementResult._(
           CommandSyncStatus.scopeChanged);
     }
+    _setPhase(CommandSyncPhase.readingReceipts);
     final List<CommandLedgerEntry> pending;
     try {
       pending = await _outbox._transaction(_outbox._store, (tx) async {
@@ -314,6 +480,7 @@ final class ServerCommandCoordinator {
       for (final receipt in sent.results) receipt.commandId: receipt
     };
     final CommandReceiptAcknowledgements confirmed;
+    _setPhase(CommandSyncPhase.acknowledging);
     try {
       confirmed =
           await _transport.acknowledgeCommands(sent, timeout: requestTimeout);
@@ -339,6 +506,7 @@ final class ServerCommandCoordinator {
               : CommandSyncStatus.scopeChanged,
           attemptedCount: pending.length);
     }
+    _setPhase(CommandSyncPhase.committingAcknowledgements);
     try {
       final count = await _outbox._transaction(_outbox._store, (tx) async {
         _assertScope();
@@ -352,6 +520,7 @@ final class ServerCommandCoordinator {
               sameJson(current.receipt.toJson(), receipt.toJson())) {
             await tx.putCommand(CommandLedgerEntry(
                 digest: current.digest,
+                address: current.address,
                 receipt: current.receipt,
                 pendingAcknowledgement: false,
                 updatedAt: _outbox._now()));

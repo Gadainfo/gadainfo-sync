@@ -10,7 +10,8 @@ import 'queue_status.dart';
 import 'command_store.dart';
 
 export 'queue_status.dart';
-export 'command_store.dart' show CommandLedgerEntry, CommandTransaction;
+export 'command_store.dart'
+    show CommandLedgerEntry, CommandTransaction, CommandOutcomeStatus;
 
 part 'command_sync.dart';
 
@@ -405,7 +406,8 @@ abstract interface class SubmissionQueueTransaction
   /// Aggregate current records and drafts at the supplied UTC time. Use the
   /// same eligibility conditions as readReady and nextPendingAttemptAt. The
   /// next retry timestamp is the earliest future eligible attempt, including
-  /// when other work is ready immediately. Include the last accepted time.
+  /// when other work is ready immediately. Include the last accepted time,
+  /// open review drafts, deferred commands and pending acknowledgements.
   Future<SubmissionQueueStatus> readQueueStatus(DateTime now);
 
   /// Record a confirmed accepted receipt timestamp in the receipt transaction.
@@ -542,8 +544,19 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     return definition;
   }
 
+  Future<void> _requireActiveCorrection(
+      SubmissionQueueTransaction tx, SubmissionUpload upload) async {
+    final correction = upload.correction;
+    if (correction == null) return;
+    final command = await tx.findCommand(correction.commandId);
+    if (command?.toStatus().cancelled == true) {
+      throw StateError('The correction request was cancelled');
+    }
+  }
+
   Future<void> _validateUpload(
       SubmissionQueueTransaction tx, SubmissionUpload upload) async {
+    await _requireActiveCorrection(tx, upload);
     final definition =
         await _requireForm(tx, upload.formId, upload.formVersion);
     FormResponseValidator(definition).requireValid(upload.data);
@@ -618,6 +631,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
   Future<SubmissionDraft> _createDraft(
       SubmissionQueueTransaction tx, SubmissionUpload candidate,
       {String? replacesOperationId, CorrectionReview? review}) async {
+    await _requireActiveCorrection(tx, candidate);
     final definition =
         await _requireForm(tx, candidate.formId, candidate.formVersion);
     FormResponseValidator(definition);
@@ -777,6 +791,44 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       _readStatusTransaction(
           (tx) async => (await tx.findCommand(commandId))?.receipt);
 
+  /// Read the last committed local outcome and acknowledgement delivery state.
+  Future<CommandOutcomeStatus?> findCommandStatus(String commandId) =>
+      _readStatusTransaction(
+          (tx) async => (await tx.findCommand(commandId))?.toStatus());
+
+  Future<List<CommandOutcomeStatus>> listCommandStatuses(
+      {int limit = 100, String? afterCommandId, CommandReceiptStatus? status}) {
+    if (limit < 1 || limit > maxBatchSize) {
+      throw RangeError.range(limit, 1, maxBatchSize);
+    }
+    return _readStatusTransaction((tx) async {
+      final entries = await tx.readCommands(limit,
+          afterCommandId: afterCommandId, status: status);
+      var previousId = afterCommandId;
+      if (entries.length > limit) {
+        throw StateError('Invalid command status page');
+      }
+      for (final entry in entries) {
+        if ((status != null && entry.receipt.status != status) ||
+            (previousId != null &&
+                entry.commandId.compareTo(previousId) <= 0)) {
+          throw StateError('Invalid command status page');
+        }
+        previousId = entry.commandId;
+      }
+      return List.unmodifiable(entries.map((entry) => entry.toStatus()));
+    });
+  }
+
+  /// Watch one bounded command history page. Changes are committed snapshots;
+  /// only record identities and outcomes are returned, never response data.
+  Stream<List<CommandOutcomeStatus>> watchCommandStatuses(
+          {int limit = 100,
+          String? afterCommandId,
+          CommandReceiptStatus? status}) =>
+      _watchCommitted(() => listCommandStatuses(
+          limit: limit, afterCommandId: afterCommandId, status: status));
+
   Future<QueuedSubmission?> findOperation(String operationId) =>
       _transaction(_store, (tx) => tx.findOperation(operationId));
 
@@ -805,8 +857,12 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
   /// Observe committed storage changes and retry deadlines. Each subscription
   /// starts with a fresh snapshot; pending refreshes are coalesced. No timer
   /// runs after cancellation, and watching never initiates an upload.
-  Stream<SubmissionQueueStatus> watchStatus() {
-    late StreamController<SubmissionQueueStatus> controller;
+  Stream<SubmissionQueueStatus> watchStatus() => _watchCommitted(readStatus,
+      nextRefresh: (snapshot) => snapshot.nextRetryAt);
+
+  Stream<T> _watchCommitted<T>(Future<T> Function() read,
+      {DateTime? Function(T)? nextRefresh}) {
+    late StreamController<T> controller;
     StreamSubscription<void>? subscription;
     Timer? timer;
     var closed = false;
@@ -830,7 +886,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
           dirty = false;
           timer?.cancel();
           try {
-            final snapshot = await readStatus();
+            final snapshot = await read();
             if (closed) break;
             if (paused) {
               dirty = true;
@@ -839,7 +895,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
             if (dirty) continue;
             _assertScope(_store);
             controller.add(snapshot);
-            final next = snapshot.nextRetryAt;
+            final next = nextRefresh?.call(snapshot);
             if (next != null) {
               timer =
                   Timer(next.difference(_now()), () => unawaited(refresh()));
@@ -855,7 +911,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       }
     }
 
-    controller = StreamController<SubmissionQueueStatus>(
+    controller = StreamController<T>(
       onListen: () {
         try {
           _assertScope(_store);

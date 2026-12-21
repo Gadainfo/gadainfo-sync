@@ -415,6 +415,49 @@
             "reason"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "clientId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "submissionId": {
+              "$ref": "#/$defs/id"
+            },
+            "expectedRevision": {
+              "$ref": "#/$defs/version"
+            },
+            "issuedAt": {
+              "$ref": "#/$defs/timestamp"
+            },
+            "action": {
+              "const": "cancel_command"
+            },
+            "targetCommandId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "targetAction": {
+              "enum": [
+                "delete_submission",
+                "return_to_draft"
+              ]
+            }
+          },
+          "required": [
+            "commandId",
+            "clientId",
+            "submissionId",
+            "expectedRevision",
+            "issuedAt",
+            "action",
+            "targetCommandId",
+            "targetAction"
+          ],
+          "additionalProperties": false
         }
       ]
     },

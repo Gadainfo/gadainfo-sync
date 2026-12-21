@@ -24,19 +24,29 @@ String commandDigest(ServerCommand command) => sha256
     .toString();
 
 /// Durable command outcome and receipt delivery state. Stores only the content
-/// digest, result and timestamp, without duplicating a correction's answers.
+/// digest, address, result and timestamp, without duplicating a correction's answers.
 final class CommandLedgerEntry {
-  final String digest;
+  /// Null only for a cancellation recorded before the original command arrives.
+  final String? digest;
+  final CommandAddress? address;
   final CommandReceipt receipt;
   final bool pendingAcknowledgement;
   final DateTime updatedAt;
 
   CommandLedgerEntry(
       {required this.digest,
+      this.address,
       required this.receipt,
       required this.pendingAcknowledgement,
       required this.updatedAt}) {
-    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(digest) || !updatedAt.isUtc) {
+    final cancelled = receipt.status == CommandReceiptStatus.rejected &&
+        receipt.code == 'command_cancelled';
+    if ((digest == null
+            ? !cancelled ||
+                address == null ||
+                address!.action == ServerCommandAction.cancelCommand
+            : !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest!)) ||
+        !updatedAt.isUtc) {
       throw const FormatException('Invalid stored command identity');
     }
   }
@@ -44,21 +54,23 @@ final class CommandLedgerEntry {
   String get commandId => receipt.commandId;
 
   factory CommandLedgerEntry.fromJson(JsonObject json) {
-    const fields = {
+    final format = json['formatVersion'];
+    final fields = {
       'formatVersion',
       'digest',
       'receipt',
       'pendingAcknowledgement',
-      'updatedAt'
+      'updatedAt',
+      if (format == 2) 'address',
     };
     final digest = json['digest'];
     final pending = json['pendingAcknowledgement'];
     final timestamp = json['updatedAt'];
     final date = timestamp is String ? DateTime.tryParse(timestamp) : null;
-    if (json['formatVersion'] != 1 ||
+    if ((format != 1 && format != 2) ||
         json.length != fields.length ||
         !json.keys.toSet().containsAll(fields) ||
-        digest is! String ||
+        (digest is! String && (format == 1 || digest != null)) ||
         pending is! bool ||
         date == null ||
         !date.isUtc ||
@@ -66,19 +78,50 @@ final class CommandLedgerEntry {
       throw const FormatException('Invalid stored command outcome');
     }
     return CommandLedgerEntry(
-        digest: digest,
+        digest: digest as String?,
+        address: json['address'] == null
+            ? null
+            : CommandAddress.fromJson(json['address']),
         receipt: CommandReceipt.fromJson(json['receipt']),
         pendingAcknowledgement: pending,
         updatedAt: date);
   }
 
   JsonObject toJson() => {
-        'formatVersion': 1,
+        'formatVersion': 2,
         'digest': digest,
+        'address': address?.toJson(),
         'receipt': receipt.toJson(),
         'pendingAcknowledgement': pendingAcknowledgement,
         'updatedAt': updatedAt.toIso8601String()
       };
+
+  CommandOutcomeStatus toStatus() => CommandOutcomeStatus(
+      receipt: receipt,
+      address: address,
+      pendingAcknowledgement: pendingAcknowledgement,
+      updatedAt: updatedAt);
+}
+
+/// Scoped local UI detail. Legacy ledger entries may lack the record address.
+/// Contains no snapshot or content digest. Command outcomes describe local
+/// effects; applied does not imply that a correction was resubmitted.
+final class CommandOutcomeStatus {
+  final CommandReceipt receipt;
+  final CommandAddress? address;
+  final bool pendingAcknowledgement;
+  final DateTime updatedAt;
+
+  const CommandOutcomeStatus(
+      {required this.receipt,
+      required this.address,
+      required this.pendingAcknowledgement,
+      required this.updatedAt});
+
+  String get commandId => receipt.commandId;
+  bool get cancelled =>
+      receipt.status == CommandReceiptStatus.rejected &&
+      receipt.code == 'command_cancelled';
 }
 
 /// Command outcomes and their acknowledgements share the same durable scoped
@@ -86,6 +129,11 @@ final class CommandLedgerEntry {
 abstract interface class CommandTransaction {
   Future<CommandLedgerEntry?> findCommand(String commandId);
   Future<void> putCommand(CommandLedgerEntry entry);
+
+  /// Scoped command history in ascending command-ID order, strictly after
+  /// the optional cursor. The status filter uses the last committed receipt.
+  Future<List<CommandLedgerEntry>> readCommands(int limit,
+      {String? afterCommandId, CommandReceiptStatus? status});
 
   /// Pending receipts in deterministic command-ID order, at most [limit].
   Future<List<CommandLedgerEntry>> readPendingCommandReceipts(int limit);

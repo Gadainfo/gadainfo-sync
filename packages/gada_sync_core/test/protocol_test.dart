@@ -46,6 +46,20 @@ void main() {
       }, throwsFormatException, reason: file.path);
     }
   });
+  test('cancellation wire fixture preserves the intended record and command',
+      () {
+    final json = fixture('command-cancellation');
+    final batch = CommandBatch.fromJson(json);
+    final command = batch.commands.single;
+    expect(batch.toJson(), json);
+    expect(command.action, ServerCommandAction.cancelCommand);
+    expect(
+        command.cancellationTarget?.action, ServerCommandAction.returnToDraft);
+    expect(command.targetCommandId, isNot(command.commandId));
+    firstEntry(json, 'commands')['targetCommandId'] = command.commandId;
+    expect(() => CommandBatch.fromJson(json), throwsFormatException);
+  });
+
   group('versioned form definitions', () {
     test('preserves a custom JSON Schema and presentation metadata', () {
       final json = fixture('form-definition');
