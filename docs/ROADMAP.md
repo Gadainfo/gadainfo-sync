@@ -24,7 +24,7 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Agree on unidirectional data submission, definition download and narrowly scoped server commands.
 - [x] Select JSON Schema Draft 2020-12 for protocol and form response schemas.
 - [x] Initialize a separate local repository and contribution process. Proposed licence is Apache-2.0.
-- [ ] Establish the public GitHub organization and repository, maintainer roles, protected main branch, PR checks, private security reporting and release policy.
+- [x] Establish the public [GitHub organization](https://github.com/Gadainfo) and [repository](https://github.com/Gadainfo/gadainfo-sync), protected main branch, required PR checks, private vulnerability reporting and release policy. The initial maintainer model and path to independent review are documented in `GOVERNANCE.md`.
 - [x] Create a canonical protocol schema for versioned form definitions, submission batches, per-record receipts, server commands and command receipts. See `protocol/v1/sync.schema.json`.
 - [x] Add interoperable positive and negative JSON fixtures, schema validation and CI. The local `tools/check_protocol.py` check passed against six positive messages, five shared negative fixtures and additional invalid cases. CI workflow prepared for the first PR.
 - [x] Add pure Dart models and verify acknowledgment correlation, partial results, replay and command parsing. Static analysis and 19 Dart tests passed locally.
