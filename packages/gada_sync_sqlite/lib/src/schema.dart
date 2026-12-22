@@ -1,6 +1,6 @@
 part of '../gada_sync_sqlite.dart';
 
-const _schemaVersion = 1;
+const _schemaVersion = 2;
 
 // Explicit indexed columns make queue, catalog, and status reads bounded.
 // Full wire/storage models remain versioned JSON inside the encrypted database.
@@ -61,7 +61,7 @@ const _createSchema = [
 
 // All selection/statistics queries use the same eligibility predicate. The
 // predicate references the operations table as `o` and respects pinned versions.
-const _eligible = '''EXISTS (
+const _formEligible = '''EXISTS (
   SELECT 1 FROM forms f JOIN form_availability a ON a.form_id=f.form_id
   WHERE f.form_id=o.form_id AND f.version=o.form_version
     AND a.state IN ('available','archived')
@@ -75,3 +75,35 @@ const _eligible = '''EXISTS (
         AND d.complete=1 AND a.state IN ('available','archived')
     )
 )''';
+
+// Version 2 adds encrypted file chunks and explicit retained references. Old
+// operations and drafts have no attachment IDs, so no payload rewrite is needed.
+const _attachmentSchema = [
+  '''CREATE TABLE attachments (attachment_id TEXT PRIMARY KEY, client_id TEXT NOT NULL,
+    state TEXT NOT NULL, due_us INTEGER, body TEXT NOT NULL
+  ) WITHOUT ROWID''',
+  'CREATE INDEX attachment_due ON attachments(state,due_us,attachment_id)',
+  'CREATE INDEX attachment_client ON attachments(client_id,attachment_id)',
+  '''CREATE TABLE attachment_chunks (attachment_id TEXT NOT NULL, offset_bytes INTEGER NOT NULL, bytes BLOB NOT NULL,
+    PRIMARY KEY(attachment_id,offset_bytes),
+    FOREIGN KEY(attachment_id) REFERENCES attachments(attachment_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+  ) WITHOUT ROWID''',
+  '''CREATE TABLE draft_attachments (operation_id TEXT NOT NULL, attachment_id TEXT NOT NULL,
+    PRIMARY KEY(operation_id,attachment_id),
+    FOREIGN KEY(operation_id) REFERENCES drafts(operation_id) ON DELETE CASCADE,
+    FOREIGN KEY(attachment_id) REFERENCES attachments(attachment_id)
+  ) WITHOUT ROWID''',
+  'CREATE INDEX draft_attachment_reference ON draft_attachments(attachment_id)',
+  '''CREATE TABLE operation_attachments (operation_id TEXT NOT NULL, attachment_id TEXT NOT NULL, retained INTEGER NOT NULL,
+    PRIMARY KEY(operation_id,attachment_id),
+    FOREIGN KEY(operation_id) REFERENCES operations(operation_id) ON DELETE CASCADE,
+    FOREIGN KEY(attachment_id) REFERENCES attachments(attachment_id)
+  ) WITHOUT ROWID''',
+  'CREATE INDEX operation_attachment_reference ON operation_attachments(attachment_id,retained)',
+];
+
+const _eligible =
+    "($_formEligible) AND NOT EXISTS (SELECT 1 FROM operation_attachments r JOIN attachments a ON a.attachment_id=r.attachment_id WHERE r.operation_id=o.operation_id AND a.state!='accepted')";
+
+const _attachmentEligible =
+    "EXISTS (SELECT 1 FROM operation_attachments r JOIN operations o ON o.operation_id=r.operation_id WHERE r.attachment_id=a.attachment_id AND o.is_current=1 AND o.state='pending' AND ($_formEligible))";

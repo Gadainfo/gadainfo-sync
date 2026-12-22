@@ -1,0 +1,20 @@
+{
+  "type": "submission_batch",
+  "protocolVersion": "1.0",
+  "submissions": [
+    {
+      "operationId": "00000010-1111-4111-8111-000000000010",
+      "clientId": "00000001-1111-4111-8111-000000000001",
+      "formId": "attendance-demo",
+      "formVersion": 1,
+      "collectedAt": "2026-12-21T09:00:00Z",
+      "data": {
+        "employeeId": "DEMO-001",
+        "attendance": "present"
+      },
+      "attachmentIds": [
+        "00000030-1111-4111-8111-000000000030"
+      ]
+    }
+  ]
+}

@@ -173,8 +173,7 @@ final class EncryptedSqliteStore implements SubmissionQueuePersistence {
             'scope',
             _scopeJson(scope),
           ]);
-          database.execute('PRAGMA user_version=$_schemaVersion');
-        } else if (version != _schemaVersion) {
+        } else if (version != 1 && version != _schemaVersion) {
           throw const SqliteStoreException(
             SqliteStoreFailure.unsupportedSchema,
           );
@@ -185,6 +184,12 @@ final class EncryptedSqliteStore implements SubmissionQueuePersistence {
         if (storedScope.length != 1 ||
             storedScope.single['value'] != _scopeJson(scope)) {
           throw const SqliteStoreException(SqliteStoreFailure.invalidDatabase);
+        }
+        if (version < 2) {
+          for (final statement in _attachmentSchema) {
+            database.execute(statement);
+          }
+          database.execute('PRAGMA user_version=$_schemaVersion');
         }
         database.execute('COMMIT');
       } catch (_) {

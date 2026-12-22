@@ -20,7 +20,7 @@ for name, message in examples.items():
 form_schema = examples["form-definition"]["dataSchema"]
 Draft202012Validator.check_schema(form_schema)
 response_validator = Draft202012Validator(form_schema, format_checker=FormatChecker())
-for batch in ("submission-batch", "correction-batch"):
+for batch in ("submission-batch", "correction-batch", "submission-with-attachments"):
     for submission in examples[batch]["submissions"]:
         response_validator.validate(submission["data"])
 

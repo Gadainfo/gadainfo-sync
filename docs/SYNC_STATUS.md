@@ -43,7 +43,7 @@ await coordinator.close();
 | `deferredCommandCount` | Command outcomes that remain deferred, irrespective of receipt delivery |
 | `readyCount` | Current pending operations with available dependencies and an eligible retry time |
 | `retryScheduledCount` | Current eligible operations with a future retry time, including reserved in-flight operations awaiting a receipt |
-| `blockedCount` | Current pending operations withheld because a form or pinned reference dataset is unavailable |
+| `blockedCount` | Current pending operations withheld because a form, pinned reference dataset or accepted attachment is unavailable |
 | `pendingCount` | Sum of ready, retry-scheduled and blocked operations |
 | `acceptedCount` | Current operations with verified accepted or already-accepted receipts |
 | `failedCount` | Current operations with a permanent server rejection |
@@ -57,7 +57,7 @@ Queue counts exclude historical operations. A correction draft can coexist with 
 
 ## Record-level status and diagnostics
 
-`listOperationStatuses` returns bounded current-operation pages ordered by operation ID, with an optional state filter and exclusive `afterOperationId` cursor. `findOperationStatus` returns one current or historical operation's status for the bound account. These views expose attempt count, next attempt, last transport outcome, prior server rejection details, payload purge state and whether pending work is blocked by form or dataset availability. For a blocked item, display its `blockedBy` reason before retry timing. A prior retryable rejection can coexist with a later unconfirmed attempt. The UI can display the last rejection message after handling it as untrusted text and can use `lastOutcome` to show the more recent transport result.
+`listOperationStatuses` returns bounded current-operation pages ordered by operation ID, with an optional state filter and exclusive `afterOperationId` cursor. `findOperationStatus` returns one current or historical operation's status for the bound account. These views expose attempt count, next attempt, last transport outcome, prior server rejection details, payload purge state and whether pending work is blocked by form, dataset or attachment availability. For a blocked item, display its `blockedBy` reason before retry timing. A prior retryable rejection can coexist with a later unconfirmed attempt. The UI can display the last rejection message after handling it as untrusted text and can use `lastOutcome` to show the more recent transport result.
 
 ```dart
 final failures = await outbox.listOperationStatuses(

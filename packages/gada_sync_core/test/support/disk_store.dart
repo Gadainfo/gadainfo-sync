@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:gada_sync_core/gada_sync_core.dart';
 
@@ -115,6 +116,8 @@ final class DiskTestStore implements SubmissionQueuePersistence {
         String? datasetCursor;
         DateTime? lastAcceptedAt;
         final commands = <String, CommandLedgerEntry>{};
+        final attachments = <String, AttachmentRecord>{};
+        final attachmentChunks = <(String, int), Uint8List>{};
 
         if (await file.exists()) {
           final json = jsonDecode(await file.readAsString()) as JsonObject;
@@ -177,6 +180,17 @@ final class DiskTestStore implements SubmissionQueuePersistence {
             }
             commands[entry.commandId] = entry;
           }
+          for (final raw in (json['attachments'] ?? []) as List<Object?>) {
+            final record = AttachmentRecord.fromJson(raw as JsonObject);
+            attachments[record.attachmentId] = record;
+          }
+          for (final raw in (json['attachmentChunks'] ?? []) as List<Object?>) {
+            final row = raw as JsonObject;
+            attachmentChunks[(
+              row['attachmentId'] as String,
+              row['offset'] as int
+            )] = base64Decode(row['bytes'] as String);
+          }
           final acceptedAt = json['lastAcceptedAt'] as String?;
           lastAcceptedAt =
               acceptedAt == null ? null : DateTime.parse(acceptedAt);
@@ -192,7 +206,9 @@ final class DiskTestStore implements SubmissionQueuePersistence {
             datasetAvailability,
             datasetCursor,
             lastAcceptedAt,
-            commands);
+            commands,
+            attachments,
+            attachmentChunks);
         final result = await action(tx);
         if (tx.dirty) {
           final temp = File('${file.path}.tmp');
@@ -219,7 +235,17 @@ final class DiskTestStore implements SubmissionQueuePersistence {
                 'datasetCursor': tx.datasetCursor,
                 'lastAcceptedAt': tx.lastAcceptedAt?.toIso8601String(),
                 'commands':
-                    commands.values.map((entry) => entry.toJson()).toList()
+                    commands.values.map((entry) => entry.toJson()).toList(),
+                'attachments': attachments.values
+                    .map((record) => record.toJson())
+                    .toList(),
+                'attachmentChunks': attachmentChunks.entries
+                    .map((entry) => {
+                          'attachmentId': entry.key.$1,
+                          'offset': entry.key.$2,
+                          'bytes': base64Encode(entry.value)
+                        })
+                    .toList()
               }),
               flush: true);
           if (failBeforeCommit) {
@@ -256,6 +282,8 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   String? datasetCursor;
   DateTime? lastAcceptedAt;
   final Map<String, CommandLedgerEntry> commands;
+  final Map<String, AttachmentRecord> attachments;
+  final Map<(String, int), Uint8List> attachmentChunks;
   bool dirty = false;
   DiskTransaction(
       this.entries,
@@ -268,7 +296,9 @@ final class DiskTransaction implements SubmissionQueueTransaction {
       this.datasetAvailability,
       this.datasetCursor,
       this.lastAcceptedAt,
-      this.commands);
+      this.commands,
+      this.attachments,
+      this.attachmentChunks);
 
   @override
   Future<String?> readDatasetCursor() async => datasetCursor;
@@ -404,6 +434,121 @@ final class DiskTransaction implements SubmissionQueueTransaction {
         });
   }
 
+  bool _eligible(QueuedSubmission entry) =>
+      _formEligible(entry) &&
+      entry.attachmentIds.every((id) => attachments[id]?.accepted == true);
+
+  @override
+  Future<AttachmentRecord?> findAttachment(String attachmentId) async =>
+      attachments[attachmentId];
+  @override
+  Future<void> putAttachment(AttachmentRecord record) async {
+    attachments[record.attachmentId] = record;
+    dirty = true;
+  }
+
+  @override
+  Future<void> insertAttachmentChunk(
+      String attachmentId, int offset, Uint8List bytes) async {
+    final key = (attachmentId, offset);
+    if (attachmentChunks.containsKey(key)) {
+      throw StateError('Duplicate attachment chunk');
+    }
+    attachmentChunks[key] = Uint8List.fromList(bytes);
+    dirty = true;
+  }
+
+  @override
+  Future<Uint8List?> readAttachmentChunk(
+      String attachmentId, int offset) async {
+    final bytes = attachmentChunks[(attachmentId, offset)];
+    return bytes == null ? null : Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<void> deleteAttachmentChunks(String attachmentId) async {
+    attachmentChunks.removeWhere((key, _) => key.$1 == attachmentId);
+    dirty = true;
+  }
+
+  @override
+  Future<void> deleteAttachment(String attachmentId) async {
+    if (await hasAttachmentReference(attachmentId)) {
+      throw StateError('Attachment still referenced');
+    }
+    attachments.remove(attachmentId);
+    dirty = true;
+  }
+
+  @override
+  Future<bool> hasAttachmentReference(String attachmentId,
+          {bool retainedOnly = false}) async =>
+      drafts.values
+          .any((draft) => draft.attachmentIds.contains(attachmentId)) ||
+      entries.values.any((entry) =>
+          (!retainedOnly || !entry.payloadPurged) &&
+          entry.attachmentIds.contains(attachmentId));
+  bool _attachmentEligible(String attachmentId) => entries.values.any((entry) =>
+      entry.isCurrent &&
+      entry.state == QueuedSubmissionState.pending &&
+      _formEligible(entry) &&
+      entry.attachmentIds.contains(attachmentId));
+  @override
+  Future<bool> isAttachmentUploadEligible(String attachmentId) async =>
+      _attachmentEligible(attachmentId);
+  @override
+  Future<List<AttachmentRecord>> readReadyAttachments(
+      DateTime now, int limit) async {
+    final rows = attachments.values
+        .where((record) =>
+            !record.terminal &&
+            _attachmentEligible(record.attachmentId) &&
+            !record.nextAttemptAt!.isAfter(now))
+        .toList()
+      ..sort((a, b) {
+        final due = a.nextAttemptAt!.compareTo(b.nextAttemptAt!);
+        return due == 0 ? a.attachmentId.compareTo(b.attachmentId) : due;
+      });
+    return rows.take(limit).toList();
+  }
+
+  @override
+  Future<DateTime?> nextAttachmentAttemptAt() async {
+    final dates = attachments.values
+        .where((record) =>
+            !record.terminal && _attachmentEligible(record.attachmentId))
+        .map((record) => record.nextAttemptAt!)
+        .toList()
+      ..sort();
+    return dates.isEmpty ? null : dates.first;
+  }
+
+  @override
+  Future<List<AttachmentRecord>> readAttachments(String clientId, int limit,
+      {String? afterAttachmentId}) async {
+    final rows = attachments.values
+        .where((record) =>
+            record.manifest.clientId == clientId &&
+            (afterAttachmentId == null ||
+                record.attachmentId.compareTo(afterAttachmentId) > 0))
+        .toList()
+      ..sort((a, b) => a.attachmentId.compareTo(b.attachmentId));
+    return rows.take(limit).toList();
+  }
+
+  @override
+  Future<void> deleteUnsentOperation(String operationId) async {
+    final entry = entries[operationId];
+    if (entry == null ||
+        !entry.isCurrent ||
+        entry.state != QueuedSubmissionState.pending ||
+        entry.attempts != 0) {
+      throw StateError('Operation may have reached server');
+    }
+    entries.remove(operationId);
+    dirty = true;
+  }
+
   @override
   Future<CommandLedgerEntry?> findCommand(String commandId) async =>
       commands[commandId];
@@ -452,7 +597,7 @@ final class DiskTransaction implements SubmissionQueueTransaction {
         case QueuedSubmissionState.failed:
           failed++;
         case QueuedSubmissionState.pending:
-          if (!_formEligible(entry)) {
+          if (!_eligible(entry)) {
             blocked++;
             continue;
           }
@@ -570,7 +715,7 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   @override
   Future<List<QueuedSubmission>> readReady(DateTime now, int limit) async {
     final ready = entries.values
-        .where((entry) => entry.isReady(now) && _formEligible(entry))
+        .where((entry) => entry.isReady(now) && _eligible(entry))
         .toList();
     ready.sort((a, b) {
       final due = a.nextAttemptAt!.compareTo(b.nextAttemptAt!);
@@ -587,7 +732,7 @@ final class DiskTransaction implements SubmissionQueueTransaction {
         .where((entry) =>
             entry.isCurrent &&
             entry.state == QueuedSubmissionState.pending &&
-            _formEligible(entry))
+            _eligible(entry))
         .map((entry) => entry.nextAttemptAt!)
         .toList()
       ..sort();

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 
 import 'protocol.dart';
 import 'json_equality.dart';
@@ -14,6 +16,7 @@ export 'command_store.dart'
     show CommandLedgerEntry, CommandTransaction, CommandOutcomeStatus;
 
 part 'command_sync.dart';
+part 'attachment_sync.dart';
 
 /// Bounded exponential backoff. Jitter spreads concurrent devices' requests.
 /// A server retry hint may exceed the local maximum delay.
@@ -94,6 +97,7 @@ final class QueuedSubmission {
   int get formVersion => _storedUpload.formVersion;
   String get collectedAt => _storedUpload.collectedAt;
   Correction? get correction => _storedUpload.correction;
+  List<String> get attachmentIds => _storedUpload.attachmentIds;
 
   factory QueuedSubmission.pending(SubmissionUpload upload, DateTime now) =>
       QueuedSubmission._(
@@ -312,6 +316,7 @@ final class SubmissionDraft {
   String get collectedAt => _candidate.collectedAt;
   JsonObject get data => _candidate.data;
   Correction? get correction => _candidate.correction;
+  List<String> get attachmentIds => _candidate.attachmentIds;
 
   factory SubmissionDraft.fromJson(JsonObject json) {
     final format = json['formatVersion'];
@@ -386,7 +391,7 @@ String _secureUuid() {
 /// Implementations must provide atomic commit/rollback. Returned records cannot
 /// be mutated. Queries must respect current records, status and due times.
 abstract interface class SubmissionQueueTransaction
-    implements DatasetTransaction, CommandTransaction {
+    implements DatasetTransaction, CommandTransaction, AttachmentTransaction {
   // Form definitions and cursor share the same scope and transaction as drafts
   // and the queue. Implementations retain immutable historical versions.
   Future<String?> readFormCursor();
@@ -557,6 +562,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
   Future<void> _validateUpload(
       SubmissionQueueTransaction tx, SubmissionUpload upload) async {
     await _requireActiveCorrection(tx, upload);
+    await _requireAttachments(tx, upload);
     final definition =
         await _requireForm(tx, upload.formId, upload.formVersion);
     FormResponseValidator(definition).requireValid(upload.data);
@@ -632,6 +638,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       SubmissionQueueTransaction tx, SubmissionUpload candidate,
       {String? replacesOperationId, CorrectionReview? review}) async {
     await _requireActiveCorrection(tx, candidate);
+    await _requireAttachments(tx, candidate);
     final definition =
         await _requireForm(tx, candidate.formId, candidate.formVersion);
     FormResponseValidator(definition);
@@ -669,9 +676,205 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     return stored;
   }
 
+  Future<void> _requireAttachments(
+      SubmissionQueueTransaction tx, SubmissionUpload upload,
+      {bool acceptedOnly = false}) async {
+    for (final id in upload.attachmentIds) {
+      final record = await tx.findAttachment(id);
+      if (record == null ||
+          record.manifest.clientId != upload.clientId ||
+          record.manifest.formId != upload.formId ||
+          (acceptedOnly && !record.accepted)) {
+        throw const AttachmentUnavailable();
+      }
+    }
+  }
+
+  /// Import a file from a locally readable stream into bounded encrypted chunks.
+  /// No network work occurs here. The caller updates the draft's attachment IDs
+  /// together with its JSON data using saveDraft. A failed import rolls back.
+  Future<AttachmentRecord> importAttachment(
+          SubmissionDraft draft, Stream<List<int>> content,
+          {required String contentType}) =>
+      _transaction(_store, (tx) async {
+        final stored = await _requireDraft(tx, draft);
+        await _requireForm(tx, stored.formId, stored.formVersion);
+        final id = _generateId();
+        final mime = contentType.trim().toLowerCase();
+        if (await tx.findAttachment(id) != null) {
+          throw StateError('Attachment ID already reserved');
+        }
+        // Validate metadata before consuming file content.
+        AttachmentManifest.fromJson({
+          'type': 'attachment_manifest',
+          'protocolVersion': protocolVersion,
+          'attachmentId': id,
+          'clientId': stored.clientId,
+          'formId': stored.formId,
+          'sizeBytes': 1,
+          'sha256': '0' * 64,
+          'contentType': mime
+        });
+        final digest = _AttachmentDigestSink();
+        final hasher = sha256.startChunkedConversion(digest);
+        final buffer = Uint8List(attachmentChunkBytes);
+        var total = 0;
+        var used = 0;
+        await for (final part in content) {
+          if (part.length > maxAttachmentBytes - total - used) {
+            throw RangeError('Attachment exceeds the maximum supported size');
+          }
+          if (part is! Uint8List &&
+              part.any((byte) => byte < 0 || byte > 255)) {
+            throw const FormatException('Invalid attachment bytes');
+          }
+          var offset = 0;
+          while (offset < part.length) {
+            final length = min(buffer.length - used, part.length - offset);
+            buffer.setRange(used, used + length, part, offset);
+            used += length;
+            offset += length;
+            if (used == buffer.length) {
+              final chunk = Uint8List.fromList(buffer);
+              hasher.add(chunk);
+              await tx.insertAttachmentChunk(id, total, chunk);
+              total += chunk.length;
+              used = 0;
+            }
+          }
+        }
+        if (used > 0) {
+          final chunk = Uint8List.fromList(buffer.sublist(0, used));
+          hasher.add(chunk);
+          await tx.insertAttachmentChunk(id, total, chunk);
+          total += used;
+        }
+        hasher.close();
+        final manifest = AttachmentManifest.fromJson({
+          'type': 'attachment_manifest',
+          'protocolVersion': protocolVersion,
+          'attachmentId': id,
+          'clientId': stored.clientId,
+          'formId': stored.formId,
+          'sizeBytes': total,
+          'sha256': digest.digest!.toString(),
+          'contentType': mime
+        });
+        final record = AttachmentRecord.pending(manifest, _now());
+        await tx.putAttachment(record);
+        return record;
+      });
+
+  Future<AttachmentRecord?> findAttachment(String id) =>
+      _readStatusTransaction((tx) => tx.findAttachment(id));
+
+  Future<List<AttachmentRecord>> listAttachments(String clientId,
+      {int limit = 100, String? afterAttachmentId}) {
+    if (limit < 1 || limit > maxBatchSize) {
+      throw RangeError.range(limit, 1, maxBatchSize);
+    }
+    return _readStatusTransaction((tx) async => List.unmodifiable(
+        await tx.readAttachments(clientId, limit,
+            afterAttachmentId: afterAttachmentId)));
+  }
+
+  Stream<List<AttachmentRecord>> watchAttachments(String clientId,
+          {int limit = 100, String? afterAttachmentId}) =>
+      _watchCommitted(() => listAttachments(clientId,
+          limit: limit, afterAttachmentId: afterAttachmentId));
+
+  Future<DateTime?> nextAttachmentAttemptAt() =>
+      _readStatusTransaction((tx) => tx.nextAttachmentAttemptAt());
+
+  /// Read local content in bounded chunks for scoped app previews. Purged or
+  /// unavailable content cannot be recreated by this method.
+  Stream<Uint8List> readAttachmentContent(String id) async* {
+    final entry = await findAttachment(id);
+    if (entry == null || entry.payloadPurged) {
+      throw const AttachmentUnavailable();
+    }
+    for (var offset = 0;
+        offset < entry.manifest.sizeBytes;
+        offset += attachmentChunkBytes) {
+      final chunk = await _transaction(
+          _store, (tx) => tx.readAttachmentChunk(id, offset));
+      if (chunk == null ||
+          chunk.length !=
+              min(attachmentChunkBytes, entry.manifest.sizeBytes - offset)) {
+        throw const AttachmentUnavailable();
+      }
+      yield chunk;
+    }
+  }
+
+  /// Remove an imported file that is no longer linked to any stored record.
+  /// The server expires unreferenced staged media independently.
+  Future<void> discardUnlinkedAttachment(String id) =>
+      _transaction(_store, (tx) async {
+        if (await tx.hasAttachmentReference(id)) {
+          throw StateError('Attachment still referenced');
+        }
+        await tx.deleteAttachmentChunks(id);
+        await tx.deleteAttachment(id);
+      });
+
+  // Imported files can be left unlinked after a crash between import and draft
+  // save. Preserve them while an editable draft exists. When the user discards
+  // that draft or purges an accepted response, remove unreferenced imports.
+  Future<void> _pruneUnlinkedForClient(
+      SubmissionQueueTransaction tx, String clientId) async {
+    if (await tx.findDraftForClient(clientId) != null) return;
+    String? after;
+    while (true) {
+      final page = await tx.readAttachments(clientId, maxBatchSize,
+          afterAttachmentId: after);
+      for (final attachment in page) {
+        if (!await tx.hasAttachmentReference(attachment.attachmentId)) {
+          await tx.deleteAttachmentChunks(attachment.attachmentId);
+          await tx.deleteAttachment(attachment.attachmentId);
+        }
+      }
+      if (page.length < maxBatchSize) return;
+      after = page.last.attachmentId;
+    }
+  }
+
+  Future<void> _purgeUnusedAttachmentContent(
+      SubmissionQueueTransaction tx, Iterable<String> ids) async {
+    for (final id in ids) {
+      final attachment = await tx.findAttachment(id);
+      if (attachment != null &&
+          attachment.accepted &&
+          !attachment.payloadPurged &&
+          !await tx.hasAttachmentReference(id, retainedOnly: true)) {
+        await tx.deleteAttachmentChunks(id);
+        await tx.putAttachment(attachment._purge());
+      }
+    }
+  }
+
+  /// Return a never-attempted pending operation to an editable draft with a
+  /// fresh operation ID. This enables recovery from rejected upload dependencies
+  /// without changing an operation that might have reached the backend.
+  Future<SubmissionDraft> reopenUnsent(String operationId) =>
+      _transaction(_store, (tx) async {
+        final entry = await tx.findOperation(operationId);
+        if (entry == null ||
+            !entry.isCurrent ||
+            entry.state != QueuedSubmissionState.pending ||
+            entry.attempts != 0) {
+          throw StateError('Only never-attempted submissions can be reopened');
+        }
+        await tx.deleteUnsentOperation(operationId);
+        return _createDraft(
+            tx,
+            SubmissionUpload.fromJson(
+                {...entry.upload.toJson(), 'operationId': _generateId()}));
+      });
+
   /// Save edited JSON using the last persisted snapshot as an optimistic lock.
-  Future<SubmissionDraft> saveDraft(
-          SubmissionDraft expected, JsonObject data) =>
+  Future<SubmissionDraft> saveDraft(SubmissionDraft expected, JsonObject data,
+          {List<String>? attachmentIds}) =>
       _transaction(_store, (tx) async {
         final stored = await _requireDraft(tx, expected);
         await _requireForm(tx, stored.formId, stored.formVersion);
@@ -679,11 +882,13 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
             SubmissionUpload.fromJson({
               ...stored._candidate.toJson(),
               'data': data,
+              if (attachmentIds != null) 'attachmentIds': attachmentIds,
             }),
             stored.editVersion + 1,
             _now(),
             stored.replacesOperationId,
             stored.review);
+        await _requireAttachments(tx, edited._candidate);
         await tx.putDraft(edited);
         return edited;
       });
@@ -713,6 +918,7 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
       _transaction(_store, (tx) async {
         final stored = await _requireDraft(tx, expected);
         await tx.deleteDraft(stored.operationId);
+        await _pruneUnlinkedForClient(tx, stored.clientId);
       });
 
   /// Persist a new operation before it may be uploaded. Repeated enqueueing of
@@ -960,6 +1166,13 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
         } on DatasetNotReady {
           blockedBy = QueueBlockReason.datasetUnavailable;
         }
+        if (blockedBy == null) {
+          try {
+            await _requireAttachments(tx, entry.upload, acceptedOnly: true);
+          } on AttachmentUnavailable {
+            blockedBy = QueueBlockReason.attachmentUnavailable;
+          }
+        }
       }
     }
     return QueuedOperationStatus(
@@ -1063,6 +1276,7 @@ final class _PersistentUploadSession
         final definition =
             await _outbox._requireForm(tx, entry.formId, entry.formVersion);
         await requireFormDatasets(tx, definition);
+        await _outbox._requireAttachments(tx, entry.upload, acceptedOnly: true);
         final attempt = entry._reserve(
             now.add(_outbox.retryPolicy.delayForAttempt(entry.attempts + 1)));
         await tx.put(attempt);
@@ -1155,6 +1369,11 @@ final class _PersistentUploadSession
             }
           }
           await tx.put(finished);
+          if (finished.payloadPurged) {
+            await _outbox._purgeUnusedAttachmentContent(
+                tx, finished.attachmentIds);
+            await _outbox._pruneUnlinkedForClient(tx, finished.clientId);
+          }
         }
       }
       if (verified.accepted.isNotEmpty) await tx.writeLastAcceptedAt(now);
