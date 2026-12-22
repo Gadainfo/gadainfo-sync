@@ -24,4 +24,6 @@
 
 - Native SQLCipher persistence with per-scope key provisioning, indexed catalogs and queues, atomic transactions, recoverable exclusive database ownership and a Flutter secure-storage wrapper. Native process termination and Flutter wrapper tests are included.
 
+- Scoped encrypted attachment imports, bounded resumable chunks, immutable SHA-256 manifests and scanner-confirmed attachment dependencies. Includes never-attempted submission recovery, reference-aware local retention and transactional SQLite schema version 2 migration.
+
 The SDK remains in prerelease development. Physical mobile-device storage verification, lifecycle timers, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.

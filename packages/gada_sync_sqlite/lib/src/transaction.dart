@@ -281,6 +281,15 @@ final class _SqliteTransaction implements SubmissionQueueTransaction {
         jsonEncode(draft.toJson()),
       ],
     );
+    _write('DELETE FROM draft_attachments WHERE operation_id=?', [
+      draft.operationId,
+    ]);
+    for (final id in draft.attachmentIds) {
+      _write(
+        'INSERT INTO draft_attachments(operation_id,attachment_id) VALUES (?,?)',
+        [draft.operationId, id],
+      );
+    }
   }
 
   @override
@@ -335,6 +344,15 @@ final class _SqliteTransaction implements SubmissionQueueTransaction {
         jsonEncode(entry.toJson()),
       ],
     );
+    _write('DELETE FROM operation_attachments WHERE operation_id=?', [
+      entry.operationId,
+    ]);
+    for (final id in entry.attachmentIds) {
+      _write(
+        'INSERT INTO operation_attachments(operation_id,attachment_id,retained) VALUES (?,?,?)',
+        [entry.operationId, id, entry.payloadPurged ? 0 : 1],
+      );
+    }
   }
 
   @override
@@ -355,6 +373,107 @@ final class _SqliteTransaction implements SubmissionQueueTransaction {
     WHERE o.is_current=1 AND o.state='pending' AND ($_eligible)''',
     ).single['due'],
   );
+
+  @override
+  Future<AttachmentRecord?> findAttachment(String attachmentId) async => _find(
+    'SELECT body FROM attachments WHERE attachment_id=?',
+    [attachmentId],
+    AttachmentRecord.fromJson,
+  );
+  @override
+  Future<void> putAttachment(AttachmentRecord record) async => _write(
+    '''INSERT INTO attachments(attachment_id,client_id,state,due_us,body) VALUES (?,?,?,?,?)
+      ON CONFLICT(attachment_id) DO UPDATE SET state=excluded.state,due_us=excluded.due_us,body=excluded.body''',
+    [
+      record.attachmentId,
+      record.manifest.clientId,
+      record.progress?.state.name ?? 'receiving',
+      _micros(record.nextAttemptAt),
+      jsonEncode(record.toJson()),
+    ],
+  );
+  @override
+  Future<void> insertAttachmentChunk(
+    String attachmentId,
+    int offset,
+    Uint8List bytes,
+  ) async => _write(
+    'INSERT INTO attachment_chunks(attachment_id,offset_bytes,bytes) VALUES (?,?,?)',
+    [attachmentId, offset, bytes],
+  );
+  @override
+  Future<Uint8List?> readAttachmentChunk(
+    String attachmentId,
+    int offset,
+  ) async {
+    final rows = _select(
+      'SELECT bytes FROM attachment_chunks WHERE attachment_id=? AND offset_bytes=?',
+      [attachmentId, offset],
+    );
+    return rows.isEmpty
+        ? null
+        : Uint8List.fromList(rows.single['bytes'] as Uint8List);
+  }
+
+  @override
+  Future<void> deleteAttachmentChunks(String attachmentId) async => _write(
+    'DELETE FROM attachment_chunks WHERE attachment_id=?',
+    [attachmentId],
+  );
+  @override
+  Future<void> deleteAttachment(String attachmentId) async =>
+      _write('DELETE FROM attachments WHERE attachment_id=?', [attachmentId]);
+  @override
+  Future<bool> hasAttachmentReference(
+    String attachmentId, {
+    bool retainedOnly = false,
+  }) async =>
+      _select(
+        'SELECT EXISTS(SELECT 1 FROM draft_attachments WHERE attachment_id=?) OR EXISTS(SELECT 1 FROM operation_attachments WHERE attachment_id=? ${retainedOnly ? 'AND retained=1' : ''}) AS found',
+        [attachmentId, attachmentId],
+      ).single['found'] ==
+      1;
+  @override
+  Future<bool> isAttachmentUploadEligible(String attachmentId) async => _select(
+    'SELECT 1 FROM attachments a WHERE a.attachment_id=? AND $_attachmentEligible',
+    [attachmentId],
+  ).isNotEmpty;
+  @override
+  Future<List<AttachmentRecord>> readReadyAttachments(
+    DateTime now,
+    int limit,
+  ) async => _list(
+    'SELECT a.body FROM attachments a WHERE a.due_us<=? AND $_attachmentEligible ORDER BY a.due_us,a.attachment_id LIMIT ?',
+    [_micros(now), limit],
+    AttachmentRecord.fromJson,
+  );
+  @override
+  Future<DateTime?> nextAttachmentAttemptAt() async => _date(
+    _select(
+      'SELECT min(a.due_us) AS due FROM attachments a WHERE a.due_us IS NOT NULL AND $_attachmentEligible',
+    ).single['due'],
+  );
+  @override
+  Future<List<AttachmentRecord>> readAttachments(
+    String clientId,
+    int limit, {
+    String? afterAttachmentId,
+  }) async => _list(
+    'SELECT body FROM attachments WHERE client_id=? ${afterAttachmentId == null ? '' : 'AND attachment_id>?'} ORDER BY attachment_id LIMIT ?',
+    [clientId, ?afterAttachmentId, limit],
+    AttachmentRecord.fromJson,
+  );
+  @override
+  Future<void> deleteUnsentOperation(String operationId) async {
+    final entry = await findOperation(operationId);
+    if (entry == null ||
+        !entry.isCurrent ||
+        entry.state != QueuedSubmissionState.pending ||
+        entry.attempts != 0) {
+      throw StateError('Operation may have reached server');
+    }
+    _write('DELETE FROM operations WHERE operation_id=?', [operationId]);
+  }
 
   @override
   Future<CommandLedgerEntry?> findCommand(String commandId) async => _find(

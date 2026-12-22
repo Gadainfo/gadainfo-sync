@@ -10,7 +10,11 @@ enum QueueAttemptOutcome {
   transportFailed
 }
 
-enum QueueBlockReason { formUnavailable, datasetUnavailable }
+enum QueueBlockReason {
+  formUnavailable,
+  datasetUnavailable,
+  attachmentUnavailable
+}
 
 /// One committed, scoped aggregate snapshot. Counts describe current logical
 /// records; historical queue operations are excluded. Drafts are independent

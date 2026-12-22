@@ -11,6 +11,7 @@ import '../../gada_sync_core/test/support/disk_store.dart' as demo;
 
 import '../../gada_sync_core/test/reference_datasets_test.dart' as dataset;
 import '../../gada_sync_core/test/server_commands_test.dart' as command;
+import '../../gada_sync_core/test/attachment_sync_test.dart' as media;
 import 'support/fictional_keys.dart';
 
 void main() {
@@ -543,6 +544,174 @@ void main() {
           ),
         ),
       );
+    },
+  );
+
+  test(
+    'upgrade version 1 encrypted store without dropping queued data and persist attachment chunks',
+    () async {
+      final existing = demo.upload(1);
+      await outbox.enqueue(existing);
+      await store.close();
+      final file = '${directory.path}/${syncStorageId(demo.scope)}.sqlite';
+      // Fixture equivalent to the previous SDK schema, before any attachments.
+      final database = sqlite3.open(file);
+      final fixtureKey = keys.values.values.single.split(':').last;
+      try {
+        database.execute('PRAGMA key = "x\'$fixtureKey\'"');
+        for (final table in [
+          'operation_attachments',
+          'draft_attachments',
+          'attachment_chunks',
+          'attachments',
+        ]) {
+          database.execute('DROP TABLE $table');
+        }
+        database.execute('PRAGMA user_version=1');
+      } finally {
+        database.close();
+      }
+      await reopen();
+      expect(
+        (await outbox.findOperation(existing.operationId))?.upload.data,
+        existing.data,
+      );
+      final draft = await outbox.createDraft(formId: 'purge', formVersion: 1);
+      final bytes = utf8.encode('FICTIONAL-PRIVATE-ATTACHMENT-MARKER');
+      final imported = await outbox.importAttachment(
+        draft,
+        Stream.value(bytes),
+        contentType: 'text/plain',
+      );
+      final queued = await outbox.submitDraft(
+        await outbox.saveDraft(
+          draft,
+          {'attachment': imported.attachmentId},
+          attachmentIds: [imported.attachmentId],
+        ),
+      );
+      await reopen();
+      expect((await outbox.readStatus()).blockedCount, 1);
+      expect((await outbox.readStatus()).readyCount, 1);
+      final retained = await outbox
+          .readAttachmentContent(imported.attachmentId)
+          .expand((chunk) => chunk)
+          .toList();
+      expect(retained, bytes);
+      final diskBytes = await File(file).readAsBytes();
+      expect(
+        latin1.decode(diskBytes),
+        isNot(contains('FICTIONAL-PRIVATE-ATTACHMENT-MARKER')),
+      );
+      final transport = media.AttachmentTestTransport(demo.scope)
+        ..scanApproved = true;
+      final attachments = AttachmentSyncCoordinator(
+        outbox: outbox,
+        transport: transport,
+      );
+      expect(
+        (await attachments.syncOnce()).status,
+        AttachmentSyncStatus.accepted,
+      );
+      await attachments.close();
+      final sync = SubmissionSyncCoordinator(
+        outbox: outbox,
+        transport: demo.Transport(
+          demo.scope,
+          (batch) => demo.reply(batch.submissions.map(demo.accept)),
+        ),
+      );
+      expect((await sync.syncOnce()).acceptedCount, 2);
+      await sync.close();
+      await reopen();
+      expect(
+        (await outbox.findOperation(queued.operationId))?.payloadPurged,
+        isTrue,
+      );
+      expect(
+        (await outbox.findAttachment(imported.attachmentId))?.payloadPurged,
+        isTrue,
+      );
+      expect(
+        await store.transaction(
+          (tx) => tx.readAttachmentChunk(imported.attachmentId, 0),
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'explicit deletion removes file chunks and a verified snapshot restores attachment identity',
+    () async {
+      final draft = await outbox.createDraft(
+        formId: 'demo-attendance',
+        formVersion: 1,
+      );
+      final imported = await outbox.importAttachment(
+        draft,
+        Stream.value([5, 7, 9]),
+        contentType: 'image/jpeg',
+      );
+      final edited = await outbox.saveDraft(
+        draft,
+        {'photo': imported.attachmentId},
+        attachmentIds: [imported.attachmentId],
+      );
+      final queued = await outbox.submitDraft(edited);
+      final attachments = AttachmentSyncCoordinator(
+        outbox: outbox,
+        transport: media.AttachmentTestTransport(demo.scope)
+          ..scanApproved = true,
+      );
+      await attachments.syncOnce();
+      await attachments.close();
+      final sync = SubmissionSyncCoordinator(
+        outbox: outbox,
+        transport: demo.Transport(
+          demo.scope,
+          (batch) => demo.reply(batch.submissions.map(demo.accept)),
+        ),
+      );
+      expect((await sync.syncOnce()).acceptedCount, 1);
+      await sync.close();
+      final request = command.command(queued.upload, 221);
+      final delete = ServerCommandCoordinator(
+        outbox: outbox,
+        transport: command.CommandsTransport(
+          demo.scope,
+          () => command.commands([request]),
+        ),
+      );
+      expect((await delete.syncOnce()).pull.appliedCount, 1);
+      await delete.close();
+      await reopen();
+      expect(
+        (await outbox.findAttachment(imported.attachmentId))?.payloadPurged,
+        isTrue,
+      );
+      final correction = command.command(
+        queued.upload,
+        222,
+        action: 'return_to_draft',
+        snapshot: true,
+      );
+      (correction['snapshot'] as JsonObject)['attachmentIds'] = [
+        imported.attachmentId,
+      ];
+      final restore = ServerCommandCoordinator(
+        outbox: outbox,
+        transport: command.CommandsTransport(
+          demo.scope,
+          () => command.commands([correction]),
+        ),
+      );
+      expect((await restore.syncOnce()).pull.appliedCount, 1);
+      await restore.close();
+      final restored = (await outbox.listDrafts()).single;
+      expect(restored.attachmentIds, [imported.attachmentId]);
+      await outbox.submitDraft(restored);
+      expect((await outbox.readStatus()).readyCount, 1);
     },
   );
 }

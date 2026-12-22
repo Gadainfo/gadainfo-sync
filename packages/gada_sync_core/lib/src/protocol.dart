@@ -484,6 +484,130 @@ final class Correction {
   JsonObject toJson() => {'commandId': commandId, 'baseRevision': baseRevision};
 }
 
+/// Attachment bytes are transferred in independently retryable bounded chunks.
+const attachmentChunkBytes = 256 * 1024;
+const maxAttachmentBytes = 100 * 1024 * 1024;
+const maxSubmissionAttachments = 100;
+final _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
+final _mimePattern = RegExp(r'^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$');
+
+List<String> _attachmentIds(_Reader reader) {
+  if (!reader.json.containsKey('attachmentIds')) return const [];
+  final items = reader.list('attachmentIds', max: maxSubmissionAttachments);
+  if (items.any((value) => value is! String || !_uuidPattern.hasMatch(value)) ||
+      items.toSet().length != items.length) {
+    throw const FormatException('Invalid or duplicate attachment ID');
+  }
+  return List.unmodifiable(items.cast<String>());
+}
+
+/// Immutable registration for one file within an authenticated logical record.
+/// The media type is supplied by the application and must be checked by the server.
+final class AttachmentManifest {
+  final String attachmentId;
+  final String clientId;
+  final String formId;
+  final int sizeBytes;
+  final String sha256;
+  final String contentType;
+  const AttachmentManifest._(this.attachmentId, this.clientId, this.formId,
+      this.sizeBytes, this.sha256, this.contentType);
+
+  factory AttachmentManifest.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..message('attachment_manifest', {
+        'attachmentId',
+        'clientId',
+        'formId',
+        'sizeBytes',
+        'sha256',
+        'contentType'
+      });
+    final size = reader.version('sizeBytes');
+    final digest = reader.text('sha256');
+    final contentType = reader.text('contentType', maxLength: 127);
+    if (size > maxAttachmentBytes ||
+        !_sha256Pattern.hasMatch(digest) ||
+        !_mimePattern.hasMatch(contentType)) {
+      throw const FormatException('Invalid attachment manifest');
+    }
+    return AttachmentManifest._(
+        reader.uuid('attachmentId'),
+        reader.uuid('clientId'),
+        reader.text('formId'),
+        size,
+        digest,
+        contentType);
+  }
+
+  JsonObject toJson() => {
+        'type': 'attachment_manifest',
+        'protocolVersion': protocolVersion,
+        'attachmentId': attachmentId,
+        'clientId': clientId,
+        'formId': formId,
+        'sizeBytes': sizeBytes,
+        'sha256': sha256,
+        'contentType': contentType
+      };
+}
+
+enum AttachmentTransferState { receiving, scanning, accepted, rejected }
+
+/// Durable server progress. Accepted means the entire content hash was checked
+/// and required malware scanning passed. The SDK validates the echoed manifest.
+final class AttachmentProgress {
+  final AttachmentManifest manifest;
+  final int receivedBytes;
+  final AttachmentTransferState state;
+  final String? serverAttachmentId;
+  final String? rejectionCode;
+  const AttachmentProgress._(this.manifest, this.receivedBytes, this.state,
+      this.serverAttachmentId, this.rejectionCode);
+
+  factory AttachmentProgress.fromJson(Object? value) {
+    final reader = _Reader(value)
+      ..message('attachment_progress', {'manifest', 'receivedBytes', 'state'},
+          {'serverAttachmentId', 'rejectionCode'});
+    final manifest = AttachmentManifest.fromJson(reader.json['manifest']);
+    final received = reader.count('receivedBytes');
+    final state = AttachmentTransferState.values.firstWhere(
+        (state) => state.name == reader.json['state'],
+        orElse: () =>
+            throw const FormatException('Invalid attachment progress state'));
+    final serverId = reader.json.containsKey('serverAttachmentId')
+        ? reader.text('serverAttachmentId')
+        : null;
+    final code = reader.json.containsKey('rejectionCode')
+        ? reader.text('rejectionCode', maxLength: 128)
+        : null;
+    if (received > manifest.sizeBytes ||
+        (received != manifest.sizeBytes &&
+            received % attachmentChunkBytes != 0) ||
+        (state == AttachmentTransferState.receiving &&
+            received == manifest.sizeBytes) ||
+        ((state == AttachmentTransferState.scanning ||
+                state == AttachmentTransferState.accepted) &&
+            received != manifest.sizeBytes) ||
+        (state == AttachmentTransferState.accepted) != (serverId != null) ||
+        (state == AttachmentTransferState.rejected) != (code != null)) {
+      throw const FormatException('Inconsistent attachment progress');
+    }
+    return AttachmentProgress._(manifest, received, state, serverId, code);
+  }
+
+  JsonObject toJson() => {
+        'type': 'attachment_progress',
+        'protocolVersion': protocolVersion,
+        'manifest': manifest.toJson(),
+        'receivedBytes': receivedBytes,
+        'state': state.name,
+        if (serverAttachmentId != null)
+          'serverAttachmentId': serverAttachmentId,
+        if (rejectionCode != null) 'rejectionCode': rejectionCode
+      };
+}
+
 /// One immutable upload operation. `clientId` survives future corrections;
 /// `operationId` is reused only for retries of this specific operation.
 final class SubmissionUpload {
@@ -495,6 +619,7 @@ final class SubmissionUpload {
   final String collectedAt;
   final JsonObject data;
   final Correction? correction;
+  final List<String> attachmentIds;
 
   SubmissionUpload._(
     this._json,
@@ -505,6 +630,7 @@ final class SubmissionUpload {
     this.collectedAt,
     this.data,
     this.correction,
+    this.attachmentIds,
   );
 
   factory SubmissionUpload.fromJson(Object? value) {
@@ -518,7 +644,7 @@ final class SubmissionUpload {
           'collectedAt',
           'data',
         },
-        {'correction'},
+        {'correction', 'attachmentIds'},
       );
     return SubmissionUpload._(
       reader.json,
@@ -531,6 +657,7 @@ final class SubmissionUpload {
       reader.json.containsKey('correction')
           ? Correction.fromJson(reader.json['correction'])
           : null,
+      _attachmentIds(reader),
     );
   }
 
@@ -722,22 +849,26 @@ final class CorrectionSnapshot {
   final int formVersion;
   final String collectedAt;
   final JsonObject data;
+  final List<String> attachmentIds;
 
   CorrectionSnapshot._(
     this.formId,
     this.formVersion,
     this.collectedAt,
     this.data,
+    this.attachmentIds,
   );
 
   factory CorrectionSnapshot.fromJson(Object? value) {
     final reader = _Reader(value)
-      ..keys({'formId', 'formVersion', 'collectedAt', 'data'});
+      ..keys(
+          {'formId', 'formVersion', 'collectedAt', 'data'}, {'attachmentIds'});
     return CorrectionSnapshot._(
       reader.text('formId'),
       reader.version('formVersion'),
       reader.timestamp('collectedAt'),
       reader.object('data'),
+      _attachmentIds(reader),
     );
   }
 }

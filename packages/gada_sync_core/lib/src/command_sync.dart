@@ -395,6 +395,8 @@ final class ServerCommandCoordinator {
         return _receipt(command, 'deferred', code: 'receipt_unavailable');
       }
       await tx.put(current._purged());
+      await _outbox._purgeUnusedAttachmentContent(tx, current.attachmentIds);
+      await _outbox._pruneUnlinkedForClient(tx, current.clientId);
       return _receipt(command, 'applied');
     }
     return _returnToDraft(tx, command, current);
@@ -410,6 +412,7 @@ final class ServerCommandCoordinator {
             snapshot.formVersion != current.formVersion ||
             DateTime.parse(snapshot.collectedAt) !=
                 DateTime.parse(current.collectedAt) ||
+            !sameJson(current.attachmentIds, snapshot.attachmentIds) ||
             (retained != null && !sameJson(retained.data, snapshot.data)))) {
       return _receipt(command, 'rejected', code: 'snapshot_identity_mismatch');
     }
@@ -428,6 +431,8 @@ final class ServerCommandCoordinator {
       'formVersion': version,
       'collectedAt': current?.collectedAt ?? snapshot!.collectedAt,
       'data': retained?.data ?? snapshot!.data,
+      if ((retained?.attachmentIds ?? snapshot!.attachmentIds).isNotEmpty)
+        'attachmentIds': retained?.attachmentIds ?? snapshot!.attachmentIds,
       'correction': {
         'commandId': command.commandId,
         'baseRevision': command.expectedRevision
@@ -437,6 +442,8 @@ final class ServerCommandCoordinator {
       await _outbox._createDraft(tx, candidate, review: command.review);
     } on UnsupportedFormSchema {
       return _receipt(command, 'deferred', code: 'form_schema_unavailable');
+    } on AttachmentUnavailable {
+      return _receipt(command, 'deferred', code: 'attachment_unavailable');
     }
     return _receipt(command, 'applied');
   }

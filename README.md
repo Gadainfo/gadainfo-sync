@@ -13,6 +13,7 @@ An open-source, JSON-first synchronization toolkit for reliable offline data col
 - [Synchronization status and diagnostics](docs/SYNC_STATUS.md)
 - [Server commands and local response retention](docs/SERVER_COMMANDS.md)
 - [Encrypted native storage and Flutter integration](docs/ENCRYPTED_STORAGE.md)
+- [Offline attachments and resumable transfers](docs/ATTACHMENTS.md)
 - [Pure Dart core package](packages/gada_sync_core/README.md)
 - [Changelog](CHANGELOG.md)
 

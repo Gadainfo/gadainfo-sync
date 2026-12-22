@@ -29,6 +29,12 @@
     },
     {
       "$ref": "#/$defs/command_receipt_acknowledgements"
+    },
+    {
+      "$ref": "#/$defs/attachment_manifest"
+    },
+    {
+      "$ref": "#/$defs/attachment_progress"
     }
   ],
   "$defs": {
@@ -163,6 +169,14 @@
         },
         "correction": {
           "$ref": "#/$defs/correction"
+        },
+        "attachmentIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuid"
+          },
+          "maxItems": 100,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -321,6 +335,14 @@
         },
         "data": {
           "type": "object"
+        },
+        "attachmentIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuid"
+          },
+          "maxItems": 100,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -899,6 +921,186 @@
         "results"
       ],
       "additionalProperties": false
+    },
+    "attachment_manifest": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "attachment_manifest"
+        },
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "attachmentId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "clientId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "formId": {
+          "$ref": "#/$defs/id"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 104857600
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "contentType": {
+          "type": "string",
+          "maxLength": 127,
+          "pattern": "^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$"
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "attachmentId",
+        "clientId",
+        "formId",
+        "sizeBytes",
+        "sha256",
+        "contentType"
+      ],
+      "additionalProperties": false
+    },
+    "attachment_progress": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "attachment_progress"
+            },
+            "protocolVersion": {
+              "const": "1.0"
+            },
+            "manifest": {
+              "$ref": "#/$defs/attachment_manifest"
+            },
+            "receivedBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 104857600
+            },
+            "state": {
+              "const": "receiving"
+            }
+          },
+          "required": [
+            "type",
+            "protocolVersion",
+            "manifest",
+            "receivedBytes",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "attachment_progress"
+            },
+            "protocolVersion": {
+              "const": "1.0"
+            },
+            "manifest": {
+              "$ref": "#/$defs/attachment_manifest"
+            },
+            "receivedBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 104857600
+            },
+            "state": {
+              "const": "scanning"
+            }
+          },
+          "required": [
+            "type",
+            "protocolVersion",
+            "manifest",
+            "receivedBytes",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "attachment_progress"
+            },
+            "protocolVersion": {
+              "const": "1.0"
+            },
+            "manifest": {
+              "$ref": "#/$defs/attachment_manifest"
+            },
+            "receivedBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 104857600
+            },
+            "state": {
+              "const": "accepted"
+            },
+            "serverAttachmentId": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "type",
+            "protocolVersion",
+            "manifest",
+            "receivedBytes",
+            "state",
+            "serverAttachmentId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "attachment_progress"
+            },
+            "protocolVersion": {
+              "const": "1.0"
+            },
+            "manifest": {
+              "$ref": "#/$defs/attachment_manifest"
+            },
+            "receivedBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 104857600
+            },
+            "state": {
+              "const": "rejected"
+            },
+            "rejectionCode": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "type",
+            "protocolVersion",
+            "manifest",
+            "receivedBytes",
+            "state",
+            "rejectionCode"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }

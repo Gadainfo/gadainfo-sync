@@ -1,0 +1,10 @@
+{
+  "type": "attachment_manifest",
+  "protocolVersion": "1.0",
+  "attachmentId": "00000030-1111-4111-8111-000000000030",
+  "clientId": "00000001-1111-4111-8111-000000000001",
+  "formId": "attendance-demo",
+  "sizeBytes": 28,
+  "sha256": "3945af91c229ca1d79f1c0ed89579e15b5ff879bcf3d0d35b5071b710331cdd4",
+  "contentType": "text/plain"
+}

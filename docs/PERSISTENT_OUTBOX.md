@@ -70,3 +70,5 @@ See [server commands and local response retention](SERVER_COMMANDS.md) for the e
 ## Native encrypted persistence
 
 The `gada_sync_sqlite` adapter implements this contract using SQLCipher, including indexed definition and dataset caches, exclusive database ownership, and actual process-termination recovery. See [encrypted storage and Flutter integration](ENCRYPTED_STORAGE.md).
+
+See [offline attachments](ATTACHMENTS.md) for file imports, explicit attachment IDs, upload eligibility and retention. A never-attempted pending operation can be reopened for attachment recovery using `reopenUnsent`, with a fresh reserved operation ID.

@@ -92,3 +92,7 @@ final result = await commands.syncOnce();
 ```
 
 The scoped coordinator durably applies returned drafts, acknowledged local deletion and withdrawal of unexecuted commands, and resends command receipts until their exact outcomes are confirmed. Use `outbox.watchCommandStatuses()` for durable scoped command history, `commands.watchActivity()` for progress and `commands.close()` when retiring a scoped coordinator. Returned drafts retain their review metadata. Form-level purge after acknowledgement removes JSON payloads within the receipt transaction and preserves operation identity. See [server commands and local response retention](../../docs/SERVER_COMMANDS.md).
+
+## Collect and transfer attachments
+
+Use `outbox.importAttachment(draft, stream, contentType: ...)` and save the file IDs with the JSON draft. `AttachmentSyncCoordinator` resumes uploads and verifies scanned acceptance before the submission is eligible. See [offline attachments and resumable transfers](../../docs/ATTACHMENTS.md).

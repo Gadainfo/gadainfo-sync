@@ -36,6 +36,10 @@ void main() {
             SubmissionReceipts.fromJson(json);
           case 'command_batch':
             CommandBatch.fromJson(json);
+          case 'attachment_manifest':
+            AttachmentManifest.fromJson(json);
+          case 'attachment_progress':
+            AttachmentProgress.fromJson(json);
           case 'command_receipts':
             CommandReceipts.fromJson(json);
           case 'command_receipt_acknowledgements':
@@ -46,6 +50,19 @@ void main() {
       }, throwsFormatException, reason: file.path);
     }
   });
+  test('attachment wire fixtures and bounds', () {
+    final manifest = fixture('attachment-manifest');
+    final progress = fixture('attachment-progress');
+    expect(AttachmentManifest.fromJson(manifest).toJson(), manifest);
+    expect(AttachmentProgress.fromJson(progress).toJson(), progress);
+    final submission = fixture('submission-with-attachments');
+    expect(SubmissionBatch.fromJson(submission).toJson(), submission);
+    progress['receivedBytes'] = 1;
+    expect(() => AttachmentProgress.fromJson(progress), throwsFormatException);
+    manifest['sizeBytes'] = maxAttachmentBytes + 1;
+    expect(() => AttachmentManifest.fromJson(manifest), throwsFormatException);
+  });
+
   test('cancellation wire fixture preserves the intended record and command',
       () {
     final json = fixture('command-cancellation');

@@ -60,7 +60,7 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [ ] Enforce authenticated server-derived organization, principal and installation authorization in the actual GadaInfo API and adapters.
 - [x] Local-only deletion of a matching current acknowledged revision preserves its receipt and operation metadata and protects unsent edits. Authorized revocation and cross-device lifecycle policy remain follow-on work.
 - [x] Apply pinned form retention to accepted JSON payloads inside the verified receipt transaction and preserve receipt identity.
-- [ ] Remove orphaned attachments and handle secure local deletion and compaction in the encrypted platform adapter.
+- [x] Delete unreferenced local attachment content on explicit draft discard and verified record purge. Preserve verified media identities and referenced files in native encrypted storage. Physical flash erasure and authorized removal of inaccessible caches remain platform work.
 - [x] Return-to-draft includes reason, affected JSON Pointer fields and due date, retaining the original form version. A narrowly scoped authorized snapshot can recover a purged or unavailable local payload. Server-side revision history remains part of API integration.
 - [x] Resubmit corrections under the same record ID with a fresh operation ID, return command ID and expected base revision. Local stale commands and overlapping drafts are protected; accepted revisions are acknowledged individually.
 - [x] Implement durable withdrawal of unexecuted commands, including pre-delivery cancellation, deferred targets, simultaneous target delivery, acknowledgement races and backward-compatible ledger reads. Protect applied effects and collector edits. See `docs/SERVER_COMMANDS.md`.
@@ -72,7 +72,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 - [x] Implement encrypted native SQLCipher storage, scoped key provisioning, indexed atomic transactions and Flutter secure-key provider. The first versioned schema rejects unsupported upgrades. Native process-kill recovery and simulated disk-full classification verified. See `docs/ENCRYPTED_STORAGE.md`.
 - [ ] Verify Android/iOS device credential behavior, backup exclusion, mobile storage exhaustion and future schema/key upgrades before production migration.
-- [ ] Implement attachment queue with stable file IDs, encrypted local storage, content integrity and resumable uploads. Link a submission only to successfully accepted/scanned attachments. Retry without duplicate uploads.
+- [x] Implement attachment queue with stable IDs, encrypted chunk BLOBs, SHA-256 integrity, bounded resumable transfers, scan-state gating, retry scheduling, rejected-file recovery, and receipt-driven retention. Core and native storage tests verify resumed transfers against fictional transports. See `docs/ATTACHMENTS.md`.
+- [ ] Implement real attachment HTTP transport, backend staged media expiry and scan/acceptance integration with existing ClamAV services, including correction authorization for previously accepted media on a newly assigned device.
 - [ ] Integrate connectivity and app lifecycle events, foreground sync and platform-supported background jobs. Distinguish network connectivity from reachable server. Document platform constraints for Android and iOS.
 - [ ] Add tests for crash/restart, overlapping triggers, switching organizations, logout, expired tokens, revoked credentials, partial uploads and offline drafts.
 - [ ] Test on physical Android and iOS devices with intermittent networks, slow links, and several days offline. Measure transferred bytes, memory and battery use.
