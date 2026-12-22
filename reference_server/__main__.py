@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import store
+from . import store, review
 from .protocol import RequestError, decode
 from .server import ReferenceServer
 
@@ -29,6 +29,8 @@ def main():
         "availability",
         "revoke",
         "submissions",
+        "issue-command",
+        "commands",
     ):
         child = actions.add_parser(action)
         child.add_argument("--scope", required=True, type=int)
@@ -41,7 +43,15 @@ def main():
             child.add_argument("kind", choices=["forms", "datasets"])
             child.add_argument("resource")
             child.add_argument("state", choices=["archived", "revoked", "deleted"])
-        if action == "submissions":
+        if action == "issue-command":
+            child.add_argument(
+                "review_action", choices=["return_to_draft", "delete_submission"]
+            )
+            child.add_argument("--client-id", required=True)
+            child.add_argument("--reason")
+            child.add_argument("--field", action="append")
+            child.add_argument("--due-at")
+        if action in ("submissions", "commands"):
             child.add_argument(
                 "--limit", type=int, choices=range(1, 501), default=100, metavar="1-500"
             )
@@ -94,6 +104,18 @@ def main():
                     store.revoke(db, args.scope)
                 if args.action == "submissions":
                     result = store.list_submissions(db, args.scope, args.limit)
+                elif args.action == "commands":
+                    result = review.list_commands(db, args.scope, args.limit)
+                elif args.action == "issue-command":
+                    result = review.issue(
+                        db,
+                        args.scope,
+                        args.client_id,
+                        args.review_action,
+                        args.reason,
+                        args.field,
+                        args.due_at,
+                    )
                 else:
                     result = {"status": "ok"}
         print(json.dumps(result, indent=2))

@@ -8,6 +8,7 @@ import sqlite3
 import time
 import uuid
 
+from . import review
 from .protocol import (
     RequestError,
     canonical,
@@ -132,8 +133,12 @@ def initialize(path):
                 "SELECT name FROM sqlite_master WHERE type='table'"
             ).fetchone():
                 raise RequestError(409, "unsupported_database")
-            db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nCOMMIT;")
-        elif version != 1:
+            db.executescript(
+                "BEGIN IMMEDIATE;\n" + SCHEMA + review.MIGRATION + "\nCOMMIT;"
+            )
+        elif version == 1:
+            db.executescript("BEGIN IMMEDIATE;\n" + review.MIGRATION + "\nCOMMIT;")
+        elif version != 2:
             raise RequestError(409, "unsupported_database")
     finally:
         db.close()
@@ -463,17 +468,30 @@ def rejected(item, code, explanation):
 
 
 def accept_new(db, scope, item, definition):
-    if item.get("correction") is not None:
-        return rejected(
-            item,
-            "correction_unavailable",
-            "Review commands are unavailable in this server release.",
-        )
     if item.get("attachmentIds"):
         return rejected(
             item,
             "attachment_unavailable",
             "Verified attachments are unavailable in this server release.",
+        )
+    if not validate_response(definition, item["data"]) or not validate_memberships(
+        db, scope, definition, item["data"]
+    ):
+        return rejected(
+            item,
+            "invalid_response",
+            "The response does not match the authorized form definition.",
+        )
+    if item.get("correction") is not None:
+        receipt = review.accept_correction(db, scope, item)
+        return (
+            receipt
+            if receipt is not None
+            else rejected(
+                item,
+                "correction_conflict",
+                "The correction is unavailable or no longer matches the current revision.",
+            )
         )
     if db.execute(
         "SELECT 1 FROM submissions WHERE scope_id=? AND client_id=?",
@@ -483,14 +501,6 @@ def accept_new(db, scope, item, definition):
             item,
             "record_conflict",
             "A new operation cannot replace an accepted record.",
-        )
-    if not validate_response(definition, item["data"]) or not validate_memberships(
-        db, scope, definition, item["data"]
-    ):
-        return rejected(
-            item,
-            "invalid_response",
-            "The response does not match the authorized form definition.",
         )
     submission_id = str(uuid.uuid4())
     db.execute(

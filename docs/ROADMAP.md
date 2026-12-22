@@ -54,7 +54,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Expose stream-based sync state, pending counts, per-item failure details, durable last accepted time and value-free diagnostic projections. Committed changes and retry deadlines refresh the scoped status stream. See `docs/SYNC_STATUS.md`.
 - [x] Add deterministic test transport/outbox adapters and verify coalescing within one coordinator and exclusive sessions across multiple coordinators sharing a store. Static analysis and all 38 Dart tests passed, including 19 coordinator tests. [Coordinator PR #5](https://github.com/Gadainfo/gadainfo-sync/pull/5) merged after both CI checks passed.
 - [x] Run a real encrypted SQLite-to-HTTP offline/reconnect journey with the independent local reference server. Verify receipt-driven payload purge and durable replay.
-- [ ] Expand the reusable conformance and fault-injection suite across commands, attachments and GadaInfo server adapters.
+- [x] Extend the native reference-server conformance journey through authorized snapshot recovery, correction resubmission and local deletion with durable server history.
+- [ ] Expand fault-injection tests for withdrawal, scanner-confirmed attachments and GadaInfo server adapters.
 
 ## Phase 3 — Server commands and review lifecycle
 
@@ -106,7 +107,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 ## Phase 7 — Independent adoption and release
 
 - [x] Create an independent local reference server for scoped enrollment, versioned JSON form and dataset catalogs, schema and dataset validation, durable submission deduplication and receipts. See the [reference server quickstart](../reference_server/README.md).
-- [ ] Implement review commands, correction revision history, command receipts and scanner-confirmed attachments in the reference server.
+- [x] Implement return-to-draft and deletion commands, durable exact command receipts, scoped correction revision checks and retained server history in the local reference server.
+- [ ] Implement command withdrawal, applied-review closing, cross-device reassignment and scanner-confirmed attachments in the reference server.
 - [ ] Provide a custom Flutter collection example with fictional JSON schemas and the independent backend.
 - [ ] Publish protocol conformance fixtures, architecture, quickstart, troubleshooting, API docs and contribution templates. Include safe defaults and observable failure states.
 - [ ] Review dependency licences, security model, supply chain, accessibility of sample UI and support expectations. Obtain maintainer review before a public package release.
