@@ -162,8 +162,13 @@ final class AttachmentSyncResult {
   final AttachmentSyncStatus status;
   final int receivedBytes;
   final int chunksAttempted;
+  final UploadFailureKind? transportFailure;
+  final Duration? retryAfter;
   const AttachmentSyncResult(this.status,
-      {this.receivedBytes = 0, this.chunksAttempted = 0});
+      {this.receivedBytes = 0,
+      this.chunksAttempted = 0,
+      this.transportFailure,
+      this.retryAfter});
 }
 
 /// One bounded upload pass for one file referenced by a queued submission.
@@ -255,7 +260,7 @@ final class AttachmentSyncCoordinator {
       SubmissionQueuePersistence session, AttachmentRecord initial) async {
     var current = initial;
     var chunks = 0;
-    AttachmentSyncStatus? networkFailure;
+    _AttachmentTransferFailure? networkFailure;
     try {
       if (!_scopeMatches) {
         return const AttachmentSyncResult(AttachmentSyncStatus.scopeChanged);
@@ -321,7 +326,7 @@ final class AttachmentSyncCoordinator {
           receivedBytes: current.receivedBytes,
           chunksAttempted: chunks);
     } on _AttachmentTransferFailure catch (failure) {
-      networkFailure = failure.status;
+      networkFailure = failure;
     } catch (_) {
       // Only network method failures may be classified as transport errors.
       return AttachmentSyncResult(
@@ -342,10 +347,10 @@ final class AttachmentSyncCoordinator {
             !stored.terminal &&
             sameJson(stored.toJson(), current.toJson())) {
           await tx.putAttachment(current._retry(
-              _outbox
-                  ._now()
-                  .add(_outbox.retryPolicy.delayForAttempt(current.attempts)),
-              networkFailure!));
+              _outbox._now().add(_outbox.retryPolicy.delayForAttempt(
+                  current.attempts,
+                  retryAfter: networkFailure!.retryAfter)),
+              networkFailure.status));
         }
         if (!_scopeMatches) throw StateError('Attachment scope changed');
       });
@@ -357,8 +362,11 @@ final class AttachmentSyncCoordinator {
           receivedBytes: current.receivedBytes,
           chunksAttempted: chunks);
     }
-    return AttachmentSyncResult(networkFailure,
-        receivedBytes: current.receivedBytes, chunksAttempted: chunks);
+    return AttachmentSyncResult(networkFailure.status,
+        receivedBytes: current.receivedBytes,
+        chunksAttempted: chunks,
+        transportFailure: networkFailure.kind,
+        retryAfter: networkFailure.retryAfter);
   }
 
   Future<AttachmentProgress> _network(
@@ -368,6 +376,9 @@ final class AttachmentSyncCoordinator {
     } on FormatException {
       throw const _AttachmentTransferFailure(
           AttachmentSyncStatus.invalidResponse);
+    } on UploadTransportException catch (error) {
+      throw _AttachmentTransferFailure(AttachmentSyncStatus.transportFailed,
+          kind: error.kind, retryAfter: error.retryAfter);
     } catch (_) {
       throw const _AttachmentTransferFailure(
           AttachmentSyncStatus.transportFailed);
@@ -410,5 +421,7 @@ final class AttachmentSyncCoordinator {
 
 final class _AttachmentTransferFailure implements Exception {
   final AttachmentSyncStatus status;
-  const _AttachmentTransferFailure(this.status);
+  final UploadFailureKind? kind;
+  final Duration? retryAfter;
+  const _AttachmentTransferFailure(this.status, {this.kind, this.retryAfter});
 }

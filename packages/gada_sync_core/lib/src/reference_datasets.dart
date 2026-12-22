@@ -77,6 +77,18 @@ final class OfflineReferenceDatasets {
         return tx.findDatasetVersion(datasetId, version);
       });
 
+  Future<List<CachedDatasetVersion>> listRequiredIncomplete({int limit = 100}) {
+    _checkLimit(limit);
+    return _transaction((tx) async {
+      final versions = await tx.readRequiredIncompleteVersions(limit);
+      if (versions.length > limit ||
+          versions.any((version) => version.complete)) {
+        throw StateError('Invalid required dataset version page');
+      }
+      return List.unmodifiable(versions);
+    });
+  }
+
   /// Apply one manifest page. Older manifests may be supplied for forms pinned
   /// to historical versions. A manifest never replaces another version.
   Future<DatasetCatalogSyncResult> syncChangesOnce(

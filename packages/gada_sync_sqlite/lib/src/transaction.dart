@@ -187,6 +187,24 @@ final class _SqliteTransaction implements SubmissionQueueTransaction {
   );
 
   @override
+  Future<List<CachedDatasetVersion>> readRequiredIncompleteVersions(
+    int limit,
+  ) async => _list(
+    r'''SELECT d.body FROM dataset_versions d JOIN dataset_availability da ON da.dataset_id=d.dataset_id
+      WHERE d.complete=0 AND da.state IN ('available','archived') AND EXISTS (
+        SELECT 1 FROM form_bindings b JOIN form_availability fa ON fa.form_id=b.form_id
+        WHERE b.dataset_id=d.dataset_id AND b.dataset_version=d.version
+          AND fa.state IN ('available','archived') AND (
+            (fa.state='available' AND b.form_version=(SELECT max(version) FROM forms WHERE form_id=b.form_id))
+            OR EXISTS (SELECT 1 FROM drafts r WHERE r.form_id=b.form_id AND json_extract(r.body,'$.candidate.formVersion')=b.form_version)
+            OR EXISTS (SELECT 1 FROM operations o WHERE o.form_id=b.form_id AND o.form_version=b.form_version AND o.is_current=1 AND o.state IN ('pending','failed'))
+          )
+      ) ORDER BY d.dataset_id,d.version LIMIT ?''',
+    [limit],
+    CachedDatasetVersion.fromJson,
+  );
+
+  @override
   Future<DatasetItem?> findDatasetItem(
     String datasetId,
     int version,

@@ -15,6 +15,7 @@ dependencies:
   gada_sync_sqlite:
     path: ../gada_sync_sqlite
   flutter_secure_storage: ^11.2.0
+  connectivity_plus: ">=6.1.5 <8.0.0"
   path: ^1.9.1
   path_provider: ^2.1.5
 

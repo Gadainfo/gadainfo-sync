@@ -28,13 +28,17 @@ final class CommandPullResult {
   final int alreadyAppliedCount;
   final int deferredCount;
   final int rejectedCount;
+  final UploadFailureKind? transportFailure;
+  final Duration? retryAfter;
 
   const CommandPullResult._(this.status,
       {this.receivedCount = 0,
       this.appliedCount = 0,
       this.alreadyAppliedCount = 0,
       this.deferredCount = 0,
-      this.rejectedCount = 0});
+      this.rejectedCount = 0,
+      this.transportFailure,
+      this.retryAfter});
 
   factory CommandPullResult._committed(List<CommandReceipt> receipts) =>
       CommandPullResult._(
@@ -64,8 +68,13 @@ final class CommandAcknowledgementResult {
   final CommandSyncStatus status;
   final int attemptedCount;
   final int confirmedCount;
+  final UploadFailureKind? transportFailure;
+  final Duration? retryAfter;
   const CommandAcknowledgementResult._(this.status,
-      {this.attemptedCount = 0, this.confirmedCount = 0});
+      {this.attemptedCount = 0,
+      this.confirmedCount = 0,
+      this.transportFailure,
+      this.retryAfter});
 }
 
 final class CommandSyncResult {
@@ -81,9 +90,15 @@ final class CommandSyncResult {
         'alreadyAppliedCount': pull.alreadyAppliedCount,
         'deferredCount': pull.deferredCount,
         'rejectedCount': pull.rejectedCount,
+        'pullTransportFailure': pull.transportFailure?.name,
+        'pullRetryAfterMs': pull.retryAfter?.inMilliseconds,
         'acknowledgementStatus': acknowledgements.status.name,
         'acknowledgementAttemptedCount': acknowledgements.attemptedCount,
         'acknowledgementConfirmedCount': acknowledgements.confirmedCount,
+        'acknowledgementTransportFailure':
+            acknowledgements.transportFailure?.name,
+        'acknowledgementRetryAfterMs':
+            acknowledgements.retryAfter?.inMilliseconds,
       };
 }
 
@@ -165,22 +180,32 @@ final class ServerCommandCoordinator {
     if (!_activityChanges.isClosed) _activityChanges.add(_activity);
   }
 
-  Future<CommandSyncResult> syncOnce() {
+  Future<CommandSyncResult> syncOnce({bool pullCommands = true}) {
     if (_closed) {
       return Future.error(StateError('Command coordinator is closed'));
     }
     final running = _inFlight;
     if (running != null) return running;
     final future = Future<CommandSyncResult>.microtask(() async {
-      final pull = await _pull();
-      final acknowledgements = await _acknowledge();
+      final pull = pullCommands
+          ? await _pull()
+          : const CommandPullResult._(CommandSyncStatus.idle);
+      final acknowledgements = (pull.transportFailure ==
+                  UploadFailureKind.authentication ||
+              (pull.retryAfter != null && pull.retryAfter! > Duration.zero))
+          ? CommandAcknowledgementResult._(CommandSyncStatus.transportFailed,
+              transportFailure: pull.transportFailure,
+              retryAfter: pull.retryAfter)
+          : await _acknowledge();
       return CommandSyncResult._(pull, acknowledgements);
     }).then((result) {
       _setPhase(CommandSyncPhase.idle, result: result);
       return result;
     }).whenComplete(() => _inFlight = null);
     _inFlight = future;
-    _setPhase(CommandSyncPhase.downloading);
+    _setPhase(pullCommands
+        ? CommandSyncPhase.downloading
+        : CommandSyncPhase.readingReceipts);
     return future;
   }
 
@@ -213,6 +238,11 @@ final class ServerCommandCoordinator {
       }
     } on FormatException {
       return const CommandPullResult._(CommandSyncStatus.invalidResponse);
+    } on UploadTransportException catch (error) {
+      return _scopeMatches
+          ? CommandPullResult._(CommandSyncStatus.transportFailed,
+              transportFailure: error.kind, retryAfter: error.retryAfter)
+          : const CommandPullResult._(CommandSyncStatus.scopeChanged);
     } catch (_) {
       return CommandPullResult._(_scopeMatches
           ? CommandSyncStatus.transportFailed
@@ -506,6 +536,14 @@ final class ServerCommandCoordinator {
     } on FormatException {
       return CommandAcknowledgementResult._(CommandSyncStatus.invalidResponse,
           attemptedCount: pending.length);
+    } on UploadTransportException catch (error) {
+      return _scopeMatches
+          ? CommandAcknowledgementResult._(CommandSyncStatus.transportFailed,
+              attemptedCount: pending.length,
+              transportFailure: error.kind,
+              retryAfter: error.retryAfter)
+          : CommandAcknowledgementResult._(CommandSyncStatus.scopeChanged,
+              attemptedCount: pending.length);
     } catch (_) {
       return CommandAcknowledgementResult._(
           _scopeMatches

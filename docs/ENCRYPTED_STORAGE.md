@@ -53,3 +53,5 @@ SQL runs synchronously in the Dart isolate. Queries use indexed, bounded pages a
 ## Verification
 
 Run `dart pub get`, `dart analyze --fatal-infos` and `dart test` in `packages/gada_sync_sqlite`. Run `flutter pub get`, `flutter analyze --fatal-infos` and `flutter test` in `packages/gada_sync_flutter`. Native test fixtures cover encrypted file bytes, unkeyed reads, wrong/missing keys, scope isolation, ownership conflict, reopen, transaction rollback, commit notifications, dataset pagination and blocked dependencies, command receipts, retention and actual child-process termination while a write transaction is open. The child exits with a reserved upload attempt; the reopened database retains the attempt and rolls back the incomplete write. Flutter's test uses a mocked secure platform key provider with a real encrypted database. Android/iOS hardware security behavior, OS background scheduling, backup configuration and physical device tests remain to be verified.
+
+The [synchronization lifecycle guide](SYNC_LIFECYCLE.md) describes foreground ownership and the background worker helper, which retries if another isolate owns the store.

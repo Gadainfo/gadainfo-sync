@@ -81,6 +81,11 @@ abstract interface class DatasetTransaction {
   Future<CachedDatasetVersion?> findDatasetVersion(
       String datasetId, int version);
   Future<void> putDatasetVersion(CachedDatasetVersion version);
+
+  /// Bounded incomplete, accessible dataset versions needed by available
+  /// latest forms or pinned versions of editable/current unsent records.
+  /// Return deterministic order and exclude unrelated manifests.
+  Future<List<CachedDatasetVersion>> readRequiredIncompleteVersions(int limit);
   Future<DatasetItem?> findDatasetItem(
       String datasetId, int version, String itemId);
 

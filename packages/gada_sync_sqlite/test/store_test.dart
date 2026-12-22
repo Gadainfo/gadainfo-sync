@@ -119,6 +119,95 @@ void main() {
     },
   );
 
+  test(
+    'required datasets include pinned old drafts and current forms',
+    () async {
+      final datasets = OfflineReferenceDatasets(persistence: store);
+      final forms = OfflineFormCatalog(persistence: store);
+      FormDefinition form(int version) => demo.demoDefinition(
+        'roster-form',
+        version: version,
+        bindings: [
+          {
+            'path': '/employee',
+            'datasetId': dataset.roster,
+            'version': version,
+            'selection': 'single',
+          },
+        ],
+        schema: {
+          'properties': {
+            'employee': {'type': 'string'},
+          },
+        },
+      );
+      await datasets.syncChangesOnce(
+        dataset.DatasetTransport(
+          demo.scope,
+          metadata: (cursor) => dataset.feed(cursor, 'dataset-1', [
+            dataset.publish(1, 1),
+            {
+              'datasetId': 'unrelated',
+              'availability': 'available',
+              'manifest': {
+                'datasetId': 'unrelated',
+                'version': 1,
+                'title': 'Unrelated',
+                'itemCount': 1,
+              },
+            },
+          ]),
+        ),
+      );
+      await forms.syncOnce(
+        demo.DefinitionTransport(
+          demo.scope,
+          (cursor) => demo.formPage(cursor, 'form-1', [
+            demo.publishDefinition(form(1)),
+          ]),
+        ),
+      );
+      await outbox.createDraft(formId: 'roster-form', formVersion: 1);
+      await datasets.syncChangesOnce(
+        dataset.DatasetTransport(
+          demo.scope,
+          metadata: (cursor) =>
+              dataset.feed(cursor, 'dataset-2', [dataset.publish(2, 1)]),
+        ),
+      );
+      await forms.syncOnce(
+        demo.DefinitionTransport(
+          demo.scope,
+          (cursor) => demo.formPage(cursor, 'form-2', [
+            demo.publishDefinition(form(2)),
+          ]),
+        ),
+      );
+      final needed = await datasets.listRequiredIncomplete();
+      expect(needed.map((version) => version.manifest.datasetId), [
+        dataset.roster,
+        dataset.roster,
+      ]);
+      expect(needed.map((version) => version.manifest.version), [1, 2]);
+      await datasets.syncVersionOnce(
+        dataset.DatasetTransport(
+          demo.scope,
+          download: (version, cursor) => dataset.rows(version, cursor, null, [
+            dataset.item('one', 'Fictional employee'),
+          ]),
+        ),
+        dataset.roster,
+        1,
+      );
+      expect(
+        (await datasets.listRequiredIncomplete()).map(
+          (v) => v.manifest.version,
+        ),
+        [2],
+      );
+    },
+  );
+
   test('scope isolation and exclusive ownership', () async {
     await expectLater(
       open(),

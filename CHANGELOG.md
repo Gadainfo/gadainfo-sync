@@ -26,4 +26,6 @@
 
 - Scoped encrypted attachment imports, bounded resumable chunks, immutable SHA-256 manifests and scanner-confirmed attachment dependencies. Includes never-attempted submission recovery, reference-aware local retention and transactional SQLite schema version 2 migration.
 
-The SDK remains in prerelease development. Physical mobile-device storage verification, lifecycle timers, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.
+- Dependency-ordered synchronization passes, automatic foreground scheduling, connectivity and app lifecycle events, authentication refresh gates, server retry hints and a scope-checked bounded Flutter background-worker helper. Dataset downloads prioritize versions required by available forms and retained work.
+
+The SDK remains in prerelease development. Physical mobile-device storage and OS job execution verification, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.
