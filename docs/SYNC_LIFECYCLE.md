@@ -92,3 +92,5 @@ The elapsed budget is checked before starting subsequent stages. It does not imp
 Automated tests cover dependency-aware downloads, coalesced reconnect triggers, committed local work, suspension during a request, credential refresh, server throttling, stale Flutter connectivity checks and exclusive foreground/background database ownership. Native SQLCipher tests verify historical draft dataset selection. Actual Android/iOS job registration, background execution, battery/network measurements and the GadaInfo HTTP adapters remain release milestones. See the [roadmap](ROADMAP.md) for current status.
 
 Flutter lifecycle APIs and connectivity behavior are described in the [AppLifecycleListener documentation](https://api.flutter.dev/flutter/widgets/AppLifecycleListener-class.html) and [connectivity_plus package documentation](https://pub.dev/packages/connectivity_plus).
+
+The [HTTP transport contract](HTTP_TRANSPORT.md) describes the corresponding authenticated native HTTP endpoints, deadlines and response handling.
