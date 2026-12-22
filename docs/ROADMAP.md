@@ -78,7 +78,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [ ] Verify Android/iOS device credential behavior, backup exclusion, mobile storage exhaustion and future schema/key upgrades before production migration.
 - [x] Implement attachment queue with stable IDs, encrypted chunk BLOBs, SHA-256 integrity, bounded resumable transfers, scan-state gating, retry scheduling, rejected-file recovery, and receipt-driven retention. Core and native storage tests verify resumed transfers against fictional transports. See `docs/ATTACHMENTS.md`.
 - [x] Implement binary attachment HTTP chunk transfer with immutable manifest inspection and bounded request/response handling.
-- [ ] Implement backend staged media expiry and scan/acceptance integration with existing ClamAV services, including correction authorization for previously accepted media on a newly assigned device.
+- [x] Implement GadaInfo backend staged media expiry, resumable chunk replay, quota-aware private storage, ClamAV verification and originally enrolled installation correction references. Verified locally against the real Core API and a real ClamAV daemon using fictional content.
+- [ ] Support authorized attachment restoration on a newly assigned device; verify customer-owned storage and deployment behavior.
 - [x] Integrate connectivity and app lifecycle events, automatic foreground sync and the scope-checked one-pass background worker helper. Distinguish connectivity hints from server reachability. Document Android and iOS constraints.
 - [x] Prioritize resumable reference dataset downloads for available forms and pinned local work. Test reconnect, overlapping triggers, pause/resume, credential refresh and server retry hints, plus encrypted background-worker ownership.
 - [ ] Register and verify OS-dispatched background jobs in the actual Android and iOS host apps.
@@ -87,13 +88,17 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 ## Phase 5 — GadaInfo API and adapter
 
-- [ ] Implement the versioned sync API in `gadainfo-backend` using existing authorization, tenant storage routing, form, submission, correction, audit and upload services. Maintain compatibility during rollout.
-- [ ] Define enrollment and authentication for user sessions and scoped unattended kiosk installations. Enforce server-side tenant, form, permission and entitlement checks.
-- [ ] Implement durable server operation deduplication, revision checks, scoped command dispatch, receipts and audit events in the appropriate tenant storage.
+- [x] Implement the initial versioned sync API in `gadainfo-backend` with scoped form and dataset catalogs, pinned submission validation and replay, correction/deletion commands, durable acknowledgements and resumable private media. Verified in the development backend with isolated real services.
+- [ ] Verify compatibility during rollout, including customer-owned storage and supported collection dependencies.
+- [x] Implement user-session installation enrollment, renewal, revocation and scoped server-side tenant, form, permission and entitlement checks in the development backend.
+- [ ] Define and verify scoped unattended kiosk enrollment.
+- [x] Implement durable server operation deduplication, revision checks, scoped command dispatch, receipts and submission revision history for original-installation review in the development backend.
+- [ ] Complete review withdrawal, reassignment and cross-device reconciliation, and verify storage routing during deployment.
 - [x] Implement the reusable `gada_sync_http` native endpoint adapter with scoped token callbacks and configurable base URL, with no embedded keys.
 - [ ] Connect the GadaInfo-specific authentication and installation enrollment adapter to the versioned GadaInfo endpoints.
 - [ ] Add dashboard controls for returning submissions, review reasons, command delivery status, retention policies and device scope. Preserve submitted revisions and reflect review state in analytics appropriately.
-- [ ] Verify form deletion, retention, corrections and provenance through the real API. Use fictional records, maintain existing permission rules, and avoid production data.
+- [x] Verify form closure revocation, original-installation corrections, local deletion command acknowledgement, attachment expiry and stable server response identity through the development Core API with fictional records.
+- [ ] Verify full form deletion and retention lifecycle, customer-owned storage, Flutter migration and deployed API compatibility.
 
 ## Phase 6 — Replace existing Flutter synchronization
 
