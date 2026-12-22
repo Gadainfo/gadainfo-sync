@@ -1,6 +1,6 @@
 # Persistent submission outbox and retry scheduling
 
-`PersistentSubmissionOutbox` implements the core queue behavior using a replaceable `SubmissionQueuePersistence` adapter. The core remains platform independent and uses a Dart JSON Schema validator for pinned response schemas. The production Flutter adapter will provide encrypted SQLite, crash-recoverable upload ownership and short database transactions. The disk-backed tests in this repository use temporary fictional data and verify the queue record format and restart behavior.
+`PersistentSubmissionOutbox` implements the core queue behavior using a replaceable `SubmissionQueuePersistence` adapter. The core remains platform independent and uses a Dart JSON Schema validator for pinned response schemas. The native SQLCipher and Flutter storage packages provide encrypted SQLite, crash-recoverable store ownership and short data transactions. The disk-backed tests in this repository use temporary fictional data and verify the queue record format and restart behavior.
 
 ## Create, edit and submit drafts
 
@@ -66,3 +66,7 @@ Implement `SubmissionQueuePersistence` for one `SyncScope`. Transactions provide
 Test adapters can serialize queue entries to a temporary file. For user records, implement the platform's encrypted persistent storage, secure key handling and scoped credential lifecycle. Do not hold a write transaction while sending HTTP requests.
 
 See [server commands and local response retention](SERVER_COMMANDS.md) for the extended command ledger, receipt-driven retention and snapshot recovery contract.
+
+## Native encrypted persistence
+
+The `gada_sync_sqlite` adapter implements this contract using SQLCipher, including indexed definition and dataset caches, exclusive database ownership, and actual process-termination recovery. See [encrypted storage and Flutter integration](ENCRYPTED_STORAGE.md).

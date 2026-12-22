@@ -1,0 +1,23 @@
+name: gada_sync_sqlite
+description: Encrypted native SQLite persistence for the GadaInfo offline synchronization engine.
+version: 0.1.0-dev.1
+publish_to: none
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+
+dependencies:
+  gada_sync_core:
+    path: ../gada_sync_core
+  crypto: ^3.0.7
+  path: ^1.9.1
+  sqlite3: ^3.9.3
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.25.7
+
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher
