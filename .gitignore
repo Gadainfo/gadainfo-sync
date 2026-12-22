@@ -10,3 +10,6 @@ coverage/
 .env.*
 .venv/
 **/pubspec.lock
+
+__pycache__/
+*.pyc

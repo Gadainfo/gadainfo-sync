@@ -14,7 +14,8 @@ Open-source work is developed on feature branches, reviewed in pull requests, an
 | `gada_sync_core` | Pure Dart protocol and synchronization orchestration, with replaceable storage and transport interfaces |
 | `gada_sync_sqlite` | Native SQLCipher persistence, indexed transactions and recoverable scoped database ownership |
 | `gada_sync_flutter` | Device-bound key provider, attachment storage, connectivity and lifecycle integration |
-| `gada_sync_gadainfo` | GadaInfo authentication and protocol transport adapter |
+| `gada_sync_http` | Native HTTP transport for the public synchronization protocol |
+| `gada_sync_gadainfo` | GadaInfo authentication and installation enrollment adapter |
 | Reference server | Independently runnable implementation of the protocol for developers and conformance tests |
 | `@gadainfo/sync` | Later TypeScript implementation for browser and Node.js with environment-specific storage |
 
@@ -52,7 +53,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Support versioned reference datasets with stable IDs, bounded resumable downloads, version retention and dataset availability notices. Offline search and selected-ID validation are implemented against complete pinned versions; see `docs/REFERENCE_DATASETS.md`.
 - [x] Expose stream-based sync state, pending counts, per-item failure details, durable last accepted time and value-free diagnostic projections. Committed changes and retry deadlines refresh the scoped status stream. See `docs/SYNC_STATUS.md`.
 - [x] Add deterministic test transport/outbox adapters and verify coalescing within one coordinator and exclusive sessions across multiple coordinators sharing a store. Static analysis and all 38 Dart tests passed, including 19 coordinator tests. [Coordinator PR #5](https://github.com/Gadainfo/gadainfo-sync/pull/5) merged after both CI checks passed.
-- [ ] Run reusable conformance and fault-injection tests against durable storage and real transport adapters.
+- [x] Run a real encrypted SQLite-to-HTTP offline/reconnect journey with the independent local reference server. Verify receipt-driven payload purge and durable replay.
+- [ ] Expand the reusable conformance and fault-injection suite across commands, attachments and GadaInfo server adapters.
 
 ## Phase 3 — Server commands and review lifecycle
 
@@ -103,7 +105,9 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 ## Phase 7 — Independent adoption and release
 
-- [ ] Create an independent reference server using a local database, authorization, schema validation and command receipts. Provide a custom Flutter collection example with fictional JSON schemas and an independent backend.
+- [x] Create an independent local reference server for scoped enrollment, versioned JSON form and dataset catalogs, schema and dataset validation, durable submission deduplication and receipts. See the [reference server quickstart](../reference_server/README.md).
+- [ ] Implement review commands, correction revision history, command receipts and scanner-confirmed attachments in the reference server.
+- [ ] Provide a custom Flutter collection example with fictional JSON schemas and the independent backend.
 - [ ] Publish protocol conformance fixtures, architecture, quickstart, troubleshooting, API docs and contribution templates. Include safe defaults and observable failure states.
 - [ ] Review dependency licences, security model, supply chain, accessibility of sample UI and support expectations. Obtain maintainer review before a public package release.
 - [ ] Release versioned packages to pub.dev under an organization-controlled verified publisher. Publish release notes and compatibility guidance.
