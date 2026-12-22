@@ -28,4 +28,6 @@
 
 - Dependency-ordered synchronization passes, automatic foreground scheduling, connectivity and app lifecycle events, authentication refresh gates, server retry hints and a scope-checked bounded Flutter background-worker helper. Dataset downloads prioritize versions required by available forms and retained work.
 
+- Native HTTP transport package with authenticated v1 routes, standard TLS validation, redirect refusal, bounded bodies, deadline cancellation, sanitized errors, retry hints and loopback transport tests.
+
 The SDK remains in prerelease development. Physical mobile-device storage and OS job execution verification, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.

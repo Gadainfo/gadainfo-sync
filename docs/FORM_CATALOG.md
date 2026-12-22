@@ -60,3 +60,5 @@ Extend `SubmissionQueueTransaction` with scoped definition storage, availability
 `readReady` and `nextPendingAttemptAt` must include only queued entries whose form is available or archived and whose pinned version and complete authorized dataset dependencies exist locally. A revocation must affect subsequent eligibility checks atomically with the cursor. The SDK independently checks form access and version at reservation. Previously persisted immutable network operations retain their original data and identity; when restoring old state, obtain the pinned definition and allow the server to validate or replay the original operation. A complete migration for the production app will be verified before rollout.
 
 The production Flutter adapter must implement encryption, cross-process transaction isolation and account lifecycle handling. The reference disk adapter uses temporary fictional data only. No concrete GadaInfo endpoints are available from the SDK until the backend integration milestone.
+
+The [HTTP transport contract](HTTP_TRANSPORT.md) describes the corresponding authenticated native HTTP endpoints, deadlines and response handling.

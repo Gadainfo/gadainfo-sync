@@ -60,3 +60,5 @@ On logout or scope change stop and close the attachment, submission and command 
 The native SQLCipher adapter stores versioned JSON manifests and bounded binary chunk BLOBs, with indexed draft and operation reference tables. Schema version 2 upgrades the prior version 1 store in a single SQLite transaction. Existing submissions, cursors and queued edits remain available. Attachment bytes are encrypted with the same scoped database key. Tests verify migration, native encrypted payload storage, lost chunk replies, resumed transfer, scan gating, scope fencing, file rejection recovery, imported-file rollback, receipt-driven deletion and a returned correction referencing previously purged content. Physical Android/iOS performance and production API conformance remain release gates.
 
 The [synchronization lifecycle guide](SYNC_LIFECYCLE.md) describes how attachment retry deadlines, acceptance polling and eligible submissions drive automatic sync.
+
+The [HTTP transport contract](HTTP_TRANSPORT.md) describes the corresponding authenticated native HTTP endpoints, deadlines and response handling.

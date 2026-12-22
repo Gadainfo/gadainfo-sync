@@ -63,3 +63,5 @@ Extend queue readiness and next-attempt queries to join the pinned form's datase
 The core uses fictional disk-backed tests for recovery, membership, versioning and transactional behavior. Encrypted mobile persistence, indexed production queries, the concrete authenticated GadaInfo endpoints, server-side validation and device testing remain subsequent integration work.
 
 The [synchronization lifecycle guide](SYNC_LIFECYCLE.md) describes how automatic passes select incomplete versions required by available forms and pinned local work.
+
+The [HTTP transport contract](HTTP_TRANSPORT.md) describes the corresponding authenticated native HTTP endpoints, deadlines and response handling.
