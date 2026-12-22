@@ -1,6 +1,6 @@
 # gada_sync_core
 
-Pure Dart protocol models, durable queue behavior over a transactional persistence adapter, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Production encrypted platform storage, concrete HTTP transports, cross-device command lifecycle and full cross-platform schema conformance are upcoming work.
+Pure Dart protocol models, durable queue behavior over a transactional persistence adapter, receipt reconciliation and submission coordination for the draft [GadaInfo Sync protocol](../../docs/PROTOCOL.md). This package is in prerelease development. Native SQLCipher storage is available through `gada_sync_sqlite`; physical mobile verification, concrete HTTP transports, cross-device command lifecycle and full cross-platform schema conformance are upcoming work.
 
 ```dart
 import 'package:gada_sync_core/gada_sync_core.dart';

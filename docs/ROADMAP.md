@@ -12,7 +12,8 @@ Open-source work is developed on feature branches, reviewed in pull requests, an
 | --- | --- |
 | `protocol` | Versioned JSON Schema 2020-12 contracts, interoperability fixtures and documentation |
 | `gada_sync_core` | Pure Dart protocol and synchronization orchestration, with replaceable storage and transport interfaces |
-| `gada_sync_flutter` | Encrypted persistent storage, attachments, connectivity and lifecycle integration |
+| `gada_sync_sqlite` | Native SQLCipher persistence, indexed transactions and recoverable scoped database ownership |
+| `gada_sync_flutter` | Device-bound key provider, attachment storage, connectivity and lifecycle integration |
 | `gada_sync_gadainfo` | GadaInfo authentication and protocol transport adapter |
 | Reference server | Independently runnable implementation of the protocol for developers and conformance tests |
 | `@gadainfo/sync` | Later TypeScript implementation for browser and Node.js with environment-specific storage |
@@ -43,7 +44,7 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [ ] Enforce deadlines and cancellation in real HTTP adapters and invoke the coordinator from Flutter lifecycle/connectivity scheduling.
 - [x] Handle partial batch acceptance, lost replies, malformed or mismatched acknowledgments and repeated passes. Tests simulate a restarted coordinator using retained outbox state and a lost local commit confirmation. Missing acknowledgement keeps the record pending.
 - [x] Exercise real temporary disk-backed queue serialization and process-equivalent reopen tests with a reference test adapter.
-- [ ] Exercise recovery from actual process termination using encrypted durable platform storage, including crash-recoverable exclusive session ownership and receipt transactions.
+- [x] Exercise actual child-process termination using encrypted native storage, including lock release, rollback of an incomplete transaction and recovery of a durably reserved upload attempt. Mobile process lifecycle verification remains open in Phase 4.
 - [x] Download form definitions incrementally and cache historical versions while drafts or queued records need them. Scoped cursor commits, immutable versions, archive/deletion/revocation and stale-page recovery are verified using the disk-backed adapter. See `docs/FORM_CATALOG.md`.
 - [x] Validate new queued JSON responses against pinned Draft 2020-12 schemas. Self-contained references resolve locally and unresolved references fail closed. Optional UI metadata remains application-owned.
 - [ ] Run full supported JSON Schema conformance and adversarial schema tests across supported platforms, and implement authoritative server validation during API integration.
@@ -69,7 +70,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 ## Phase 4 — Flutter integration package
 
-- [ ] Implement encrypted SQLite storage and secure key lifecycle, with account and installation partitioning. Include schema upgrades, transaction recovery and low-storage handling.
+- [x] Implement encrypted native SQLCipher storage, scoped key provisioning, indexed atomic transactions and Flutter secure-key provider. The first versioned schema rejects unsupported upgrades. Native process-kill recovery and simulated disk-full classification verified. See `docs/ENCRYPTED_STORAGE.md`.
+- [ ] Verify Android/iOS device credential behavior, backup exclusion, mobile storage exhaustion and future schema/key upgrades before production migration.
 - [ ] Implement attachment queue with stable file IDs, encrypted local storage, content integrity and resumable uploads. Link a submission only to successfully accepted/scanned attachments. Retry without duplicate uploads.
 - [ ] Integrate connectivity and app lifecycle events, foreground sync and platform-supported background jobs. Distinguish network connectivity from reachable server. Document platform constraints for Android and iOS.
 - [ ] Add tests for crash/restart, overlapping triggers, switching organizations, logout, expired tokens, revoked credentials, partial uploads and offline drafts.

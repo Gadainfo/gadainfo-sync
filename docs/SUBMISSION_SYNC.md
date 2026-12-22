@@ -16,7 +16,7 @@ Within the upload session:
 2. `applyReceipts(batch, result)` checks active session ownership and verifies that the same operation snapshots are still queued. Apply accepted and rejected receipts in one transaction. Store the full accepted receipt before marking the operation accepted. Store a rejected receipt while retaining the payload for recovery. A retryable rejection may be eligible later, while a permanent rejection must wait for explicit recovery. Missing operations remain pending. Do not change pending data merely because a request was sent.
 3. Complete the storage operation only after the local commit is known to have succeeded. If commit confirmation is lost, throw and read durable state on the next pass. Release session ownership in all cases. Do not expose receipt details across account boundaries.
 
-The in-memory test outbox demonstrates this contract. The [persistent outbox](PERSISTENT_OUTBOX.md) now implements durable reservation and retry state using a transactional persistence adapter, tested with a temporary disk-backed implementation. Production Flutter encrypted storage, crash-recovered leases, local retention and attachment storage remain follow-on adapter work.
+The in-memory test outbox demonstrates this contract. The [persistent outbox](PERSISTENT_OUTBOX.md) now implements durable reservation and retry state using a transactional persistence adapter, tested with a temporary disk-backed implementation. The [native encrypted persistence adapter](ENCRYPTED_STORAGE.md) verifies crash-recoverable ownership and receipt-driven JSON retention. Mobile device verification and attachment storage remain follow-on work.
 
 ## Transport adapter contract
 
