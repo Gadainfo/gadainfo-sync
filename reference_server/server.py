@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
-from . import store
+from . import store, review
 from .protocol import RequestError, canonical, decode
 
 MAX_BODY = 16 * 1024 * 1024
@@ -85,7 +85,9 @@ class ReferenceHandler(BaseHTTPRequestHandler):
             query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=8)
             body = (
                 self.read_json()
-                if self.command == "POST" and parsed.path == "/sync/v1/submissions"
+                if self.command == "POST"
+                and parsed.path
+                in ("/sync/v1/submissions", "/sync/v1/commands/receipts")
                 else None
             )
             with store.transaction(self.server.database) as db:
@@ -129,7 +131,15 @@ class ReferenceHandler(BaseHTTPRequestHandler):
             if query:
                 raise RequestError(400, "invalid_query")
             return store.submit_batch(db, scope, body)
-        if path.startswith(("/sync/v1/commands", "/sync/v1/attachments")):
+        if self.command == "GET" and path == "/sync/v1/commands":
+            if set(query) - {"limit"}:
+                raise RequestError(400, "invalid_query")
+            return review.download(db, scope, integer(query, "limit", 1, 500, "100"))
+        if self.command == "POST" and path == "/sync/v1/commands/receipts":
+            if query:
+                raise RequestError(400, "invalid_query")
+            return review.acknowledge(db, scope, body)
+        if path.startswith("/sync/v1/attachments"):
             raise RequestError(501, "capability_unavailable")
         raise RequestError(404, "route_unavailable")
 

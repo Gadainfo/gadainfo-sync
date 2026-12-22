@@ -12,7 +12,7 @@ import 'support/fictional_keys.dart';
 
 void main() {
   test(
-    'offline encrypted capture, restart, real HTTP submission and purge',
+    'offline encrypted capture, restart, HTTP upload, review correction and local deletion',
     () async {
       final directory = await Directory.systemTemp.createTemp(
         'gada-native-http-',
@@ -143,6 +143,7 @@ void main() {
             submissionTransport: transport.submissions,
             formTransport: transport.forms,
             datasetTransport: transport.datasets,
+            commandTransport: transport.commands,
           );
           pass = result;
           return result;
@@ -186,6 +187,93 @@ void main() {
           'employeeId': 'DEMO-001',
           'attendance': 'present',
         });
+        final command =
+            await cli([
+                  'issue-command',
+                  '--scope',
+                  scopeId,
+                  'return_to_draft',
+                  '--client-id',
+                  draft.clientId,
+                  '--reason',
+                  'Verify fictional attendance',
+                  '--field',
+                  '/attendance',
+                ])
+                as JsonObject;
+        expect((await restarted.runOnce()).hasFailures, isFalse);
+        final returned = (await restarted.outbox.listDrafts()).single;
+        expect(returned.clientId, draft.clientId);
+        expect(returned.operationId, isNot(draft.operationId));
+        expect(returned.review?.reason, 'Verify fictional attendance');
+        expect(returned.data, draft.data);
+        expect(returned.correction?.commandId, command['commandId']);
+        expect(returned.correction?.baseRevision, 1);
+
+        final edited = await restarted.outbox.saveDraft(returned, {
+          'employeeId': 'DEMO-001',
+          'attendance': 'absent',
+        });
+        await restarted.outbox.submitDraft(edited);
+        expect((await restarted.runOnce()).hasFailures, isFalse);
+        final corrected = (await restarted.outbox.findOperation(
+          edited.operationId,
+        ))!;
+        expect(corrected.receipt?.submissionId, accepted.receipt?.submissionId);
+        expect(corrected.receipt?.revision, 2);
+        expect(corrected.payloadPurged, isTrue);
+
+        // Exercise an explicit local delete against a retained response as well.
+        final retainedForm = FormDefinition.fromJson({
+          ...form.toJson(),
+          'formId': 'retained-attendance',
+          'retention': 'retain',
+        });
+        final retainedFile = File('${directory.path}/retain.json')
+          ..writeAsStringSync(jsonEncode(retainedForm.toJson()));
+        await cli(['publish-form', '--scope', scopeId, retainedFile.path]);
+        expect((await restarted.runOnce()).hasFailures, isFalse);
+        final retainedDraft = await restarted.outbox.createDraft(
+          formId: retainedForm.formId,
+          formVersion: retainedForm.version,
+          data: {'employeeId': 'DEMO-002', 'attendance': 'present'},
+        );
+        await restarted.outbox.submitDraft(retainedDraft);
+        expect((await restarted.runOnce()).hasFailures, isFalse);
+        expect(
+          (await restarted.outbox.findOperation(
+            retainedDraft.operationId,
+          ))?.payloadPurged,
+          isFalse,
+        );
+        final deletion =
+            await cli([
+                  'issue-command',
+                  '--scope',
+                  scopeId,
+                  'delete_submission',
+                  '--client-id',
+                  retainedDraft.clientId,
+                ])
+                as JsonObject;
+        expect((await restarted.runOnce()).hasFailures, isFalse);
+        expect(
+          (await restarted.outbox.findOperation(
+            retainedDraft.operationId,
+          ))?.payloadPurged,
+          isTrue,
+        );
+        final history =
+            await cli(['submissions', '--scope', scopeId]) as List<Object?>;
+        expect(history, hasLength(3));
+        final commands =
+            await cli(['commands', '--scope', scopeId]) as List<Object?>;
+        final statuses = commands.cast<JsonObject>();
+        expect(statuses.every((row) => row['state'] == 'applied'), isTrue);
+        expect(
+          statuses.map((row) => (row['command'] as JsonObject)['commandId']),
+          unorderedEquals([command['commandId'], deletion['commandId']]),
+        );
       } finally {
         await closeDevice();
         await stopServer();

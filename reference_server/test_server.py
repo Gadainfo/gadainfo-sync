@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from . import store
+from . import store, review
 from .protocol import PROTOCOL, RequestError, message, validate_wire
 from .server import ReferenceServer
 
@@ -273,8 +273,151 @@ class ReferenceServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["results"][0]["error"]["code"], "invalid_response")
 
+    def test_review_command_replay_acknowledgement_and_correction_revision(self):
+        batch = fixture("submission-batch")
+        original = batch["submissions"][0]
+        accepted = self.request("/submissions", body=batch)[1]["results"][0]
+        with store.transaction(self.database) as db:
+            command = review.issue(
+                db,
+                self.scope,
+                original["clientId"],
+                "return_to_draft",
+                "Review fictional status",
+                ["/attendance"],
+            )
+            with self.assertRaises(RequestError):
+                review.issue(db, self.scope, original["clientId"], "delete_submission")
+        self.assertEqual(
+            self.request("/commands", token=self.other_token)[1]["commands"], []
+        )
+        self.assertEqual(self.request("/commands")[1]["commands"], [command])
+        self.assertEqual(command["snapshot"]["data"], original["data"])
+        deferred = {
+            "commandId": command["commandId"],
+            "status": "deferred",
+            "code": "local_work_pending",
+        }
+        applied = {"commandId": command["commandId"], "status": "applied"}
+
+        def acknowledge(receipt, token=None):
+            return self.request(
+                "/commands/receipts",
+                body=message("command_receipts", results=[receipt]),
+                token=token,
+            )[1]["results"]
+
+        self.assertEqual(acknowledge(deferred, self.other_token), [])
+        self.assertEqual(acknowledge(deferred), [deferred])
+        self.stop()
+        self.start()
+        self.assertEqual(self.request("/commands")[1]["commands"], [command])
+        self.assertEqual(acknowledge(applied), [applied])
+        self.assertEqual(acknowledge(deferred), [deferred])
+        self.assertEqual(self.request("/commands")[1]["commands"], [])
+        changed = fixture("correction-batch")["submissions"][0]
+        changed["correction"]["commandId"] = command["commandId"]
+        correction = message("submission_batch", submissions=[changed])
+        receipt = self.request("/submissions", body=correction)[1]["results"][0]
+        self.assertEqual(receipt["submissionId"], accepted["submissionId"])
+        self.assertEqual(receipt["revision"], 2)
+        self.assertEqual(
+            self.request("/submissions", body=correction)[1]["results"][0],
+            {**receipt, "status": "already_accepted"},
+        )
+        stale = copy.deepcopy(changed)
+        stale["operationId"] = "00000099-1111-4111-8111-000000000099"
+        result = self.request(
+            "/submissions", body=message("submission_batch", submissions=[stale])
+        )[1]["results"][0]
+        self.assertEqual(result["error"]["code"], "correction_conflict")
+        with store.transaction(self.database) as db:
+            history = store.list_submissions(db, self.scope, 10)
+            self.assertEqual(
+                [
+                    r["receipt"]["revision"]
+                    for r in history
+                    if r["submission"]["clientId"] == original["clientId"]
+                ],
+                [2, 1],
+            )
+            states = review.list_commands(db, self.scope, 10)
+            self.assertEqual(states[0]["state"], "applied")
+            self.assertEqual(states[0]["correctionOperationId"], changed["operationId"])
+            delete = review.issue(
+                db, self.scope, original["clientId"], "delete_submission"
+            )
+        self.assertEqual(delete["expectedRevision"], 2)
+        self.assertEqual(self.request("/commands")[1]["commands"], [delete])
+        deleted = {"commandId": delete["commandId"], "status": "applied"}
+        self.assertEqual(acknowledge(deleted), [deleted])
+        with store.transaction(self.database) as db:
+            self.assertEqual(len(store.list_submissions(db, self.scope, 10)), 3)
+
+    def test_correction_requires_delivered_authorization_and_preserves_historical_version(
+        self,
+    ):
+        original = fixture("submission-batch")["submissions"][0]
+        self.request(
+            "/submissions", body=message("submission_batch", submissions=[original])
+        )
+        with store.transaction(self.database) as db:
+            command = review.issue(
+                db, self.scope, original["clientId"], "return_to_draft", "Review"
+            )
+        correction = fixture("correction-batch")["submissions"][0]
+        correction["correction"]["commandId"] = command["commandId"]
+        early = self.request(
+            "/submissions", body=message("submission_batch", submissions=[correction])
+        )[1]["results"][0]
+        self.assertEqual(early["error"]["code"], "correction_conflict")
+        self.request("/commands")
+        new_form = fixture("form-definition")
+        new_form["version"] = 2
+        self.publish(new_form)
+        incorrect_version = copy.deepcopy(correction)
+        incorrect_version.update(
+            operationId="00000097-1111-4111-8111-000000000097", formVersion=2
+        )
+        result = self.request(
+            "/submissions",
+            body=message("submission_batch", submissions=[incorrect_version]),
+        )[1]["results"][0]
+        self.assertEqual(result["error"]["code"], "correction_conflict")
+        correction["operationId"] = "00000098-1111-4111-8111-000000000098"
+        result = self.request(
+            "/submissions", body=message("submission_batch", submissions=[correction])
+        )[1]["results"][0]
+        self.assertEqual(result["revision"], 2)
+
+    def test_version_one_database_upgrade_preserves_accepted_records(self):
+        legacy = Path(self.directory.name) / "legacy.sqlite"
+        db = store.connect(legacy)
+        try:
+            db.executescript(store.SCHEMA)
+        finally:
+            db.close()
+        with store.transaction(legacy) as db:
+            scope, _ = store.enroll(db, "legacy", "collector", "device")
+            store.publish_form(db, scope, fixture("form-definition"))
+            accepted = store.submit_batch(db, scope, fixture("submission-batch"))[
+                "results"
+            ][0]
+        store.initialize(legacy)
+        with store.transaction(legacy) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(
+                store.submit_batch(db, scope, fixture("submission-batch"))["results"][
+                    0
+                ],
+                {**accepted, "status": "already_accepted"},
+            )
+            command = review.issue(db, scope, accepted["clientId"], "delete_submission")
+            self.assertEqual(command["submissionId"], accepted["submissionId"])
+
     def test_unsupported_optional_capabilities_fail_closed(self):
-        self.assertEqual(self.request("/commands")[0], 501)
+        self.assertEqual(self.request("/commands")[0], 200)
+        self.assertEqual(self.request("/attachments/placeholder")[0], 501)
         batch = fixture("submission-with-attachments")
         self.assertEqual(
             self.request("/submissions", body=batch)[1]["results"][0]["error"]["code"],
