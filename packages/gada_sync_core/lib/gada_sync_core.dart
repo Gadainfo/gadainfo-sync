@@ -13,3 +13,6 @@ export 'src/dataset_store.dart'
         DatasetNotReady,
         InvalidDatasetSelection;
 export 'src/reference_datasets.dart';
+
+export 'src/sync_pass.dart';
+export 'src/sync_scheduler.dart';

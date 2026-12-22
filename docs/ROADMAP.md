@@ -41,7 +41,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Implement durable draft creation and editing separately from queued operation snapshots. Atomic promotion, optimistic editing, restart recovery, scoped listing and discard are covered by disk-backed tests. See `docs/PERSISTENT_OUTBOX.md`.
 - [x] Implement a bounded upload pass with explicit transport deadline and throttling/retry hints. The coordinator exposes a confirmed transaction outcome and handles missing, rejected and invalid responses.
 - [x] Persist retry eligibility and attempt reservations before network I/O, with capped exponential backoff, jitter, server retry hints and explicit failed-record replacement. See `docs/PERSISTENT_OUTBOX.md`. All 52 Dart tests and independent protocol/schema checks passed locally, including 14 outbox tests.
-- [ ] Enforce deadlines and cancellation in real HTTP adapters and invoke the coordinator from Flutter lifecycle/connectivity scheduling.
+- [x] Invoke the coordinator from Flutter lifecycle and connectivity scheduling, with coalescing, retry deadlines and credential refresh gates. See [synchronization lifecycle](SYNC_LIFECYCLE.md).
+- [ ] Enforce deadlines and cancellation in real HTTP adapters.
 - [x] Handle partial batch acceptance, lost replies, malformed or mismatched acknowledgments and repeated passes. Tests simulate a restarted coordinator using retained outbox state and a lost local commit confirmation. Missing acknowledgement keeps the record pending.
 - [x] Exercise real temporary disk-backed queue serialization and process-equivalent reopen tests with a reference test adapter.
 - [x] Exercise actual child-process termination using encrypted native storage, including lock release, rollback of an incomplete transaction and recovery of a durably reserved upload attempt. Mobile process lifecycle verification remains open in Phase 4.
@@ -74,7 +75,9 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [ ] Verify Android/iOS device credential behavior, backup exclusion, mobile storage exhaustion and future schema/key upgrades before production migration.
 - [x] Implement attachment queue with stable IDs, encrypted chunk BLOBs, SHA-256 integrity, bounded resumable transfers, scan-state gating, retry scheduling, rejected-file recovery, and receipt-driven retention. Core and native storage tests verify resumed transfers against fictional transports. See `docs/ATTACHMENTS.md`.
 - [ ] Implement real attachment HTTP transport, backend staged media expiry and scan/acceptance integration with existing ClamAV services, including correction authorization for previously accepted media on a newly assigned device.
-- [ ] Integrate connectivity and app lifecycle events, foreground sync and platform-supported background jobs. Distinguish network connectivity from reachable server. Document platform constraints for Android and iOS.
+- [x] Integrate connectivity and app lifecycle events, automatic foreground sync and the scope-checked one-pass background worker helper. Distinguish connectivity hints from server reachability. Document Android and iOS constraints.
+- [x] Prioritize resumable reference dataset downloads for available forms and pinned local work. Test reconnect, overlapping triggers, pause/resume, credential refresh and server retry hints, plus encrypted background-worker ownership.
+- [ ] Register and verify OS-dispatched background jobs in the actual Android and iOS host apps.
 - [ ] Add tests for crash/restart, overlapping triggers, switching organizations, logout, expired tokens, revoked credentials, partial uploads and offline drafts.
 - [ ] Test on physical Android and iOS devices with intermittent networks, slow links, and several days offline. Measure transferred bytes, memory and battery use.
 

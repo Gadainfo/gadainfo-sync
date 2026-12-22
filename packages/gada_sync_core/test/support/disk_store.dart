@@ -333,6 +333,49 @@ final class DiskTransaction implements SubmissionQueueTransaction {
   }
 
   @override
+  Future<List<CachedDatasetVersion>> readRequiredIncompleteVersions(
+      int limit) async {
+    final needed = <(String, int)>{};
+    for (final form in forms.values) {
+      final state = availability[form.formId];
+      if (state != FormAvailability.available &&
+          state != FormAvailability.archived) {
+        continue;
+      }
+      final latest = state == FormAvailability.available &&
+          (await findLatestFormDefinition(form.formId))?.version ==
+              form.version;
+      final pinned = drafts.values.any((draft) =>
+              draft.formId == form.formId &&
+              draft.formVersion == form.version) ||
+          entries.values.any((entry) =>
+              entry.isCurrent &&
+              entry.state != QueuedSubmissionState.accepted &&
+              entry.formId == form.formId &&
+              entry.formVersion == form.version);
+      if (latest || pinned) {
+        needed.addAll(form.datasetBindings
+            .map((binding) => (binding.datasetId, binding.version)));
+      }
+    }
+    final versions = datasets.values
+        .where((version) =>
+            !version.complete &&
+            needed.contains(
+                (version.manifest.datasetId, version.manifest.version)) &&
+            (datasetAvailability[version.manifest.datasetId] ==
+                    DatasetAvailability.available ||
+                datasetAvailability[version.manifest.datasetId] ==
+                    DatasetAvailability.archived))
+        .toList()
+      ..sort((a, b) {
+        final id = a.manifest.datasetId.compareTo(b.manifest.datasetId);
+        return id != 0 ? id : a.manifest.version.compareTo(b.manifest.version);
+      });
+    return versions.take(limit).toList();
+  }
+
+  @override
   Future<DatasetItem?> findDatasetItem(
           String datasetId, int version, String itemId) async =>
       datasetItems[(datasetId, version, itemId)];

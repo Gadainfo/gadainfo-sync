@@ -44,3 +44,5 @@ The coordinator does not initiate background work. Flutter lifecycle and connect
 ## Observe activity
 
 `SubmissionSyncCoordinator.watchActivity()` emits the current transient upload phase, progress count and latest sanitized pass summary. Pair it with `PersistentSubmissionOutbox.watchStatus()` for durable counts and retry deadlines. See [synchronization status and diagnostics](SYNC_STATUS.md).
+
+The [synchronization lifecycle guide](SYNC_LIFECYCLE.md) explains how the scheduler invokes bounded upload passes on reconnect, committed local work and retry deadlines.
