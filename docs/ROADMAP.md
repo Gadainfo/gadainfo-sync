@@ -2,9 +2,9 @@
 
 ## Objective
 
-Build a small, open-source, offline-first SDK for collecting JSON responses against versioned JSON form definitions. It should work with GadaInfo and independently operated backends. The existing GadaInfo Flutter app will be the first production consumer and a feedback kiosk will be the second. Future browser and Node.js SDKs should use the same language-independent protocol.
+Build a small, open-source, offline-first SDK for collecting JSON responses against versioned JSON form definitions. It should work with GadaInfo and independently operated backends. Future browser and Node.js SDKs should use the same language-independent protocol.
 
-Open-source work is developed on feature branches, reviewed in pull requests, and released with documented compatibility guarantees. Keep an item open until its behavior is verified. The public project contains the protocol, SDKs, sample backend and fictional examples. GadaInfo's commercial backend and customer applications consume the published packages.
+Open-source work is developed on feature branches, reviewed in pull requests, and released with documented compatibility guarantees. Keep an item open until its behavior is verified. The public project contains the protocol, SDKs, sample backend and fictional examples.
 
 ## Architecture
 
@@ -31,7 +31,7 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Add interoperable positive and negative JSON fixtures, schema validation and CI. The local `tools/check_protocol.py` check passed against six positive messages, five shared negative fixtures and additional invalid cases. CI workflow prepared for the first PR.
 - [x] Add pure Dart models and verify acknowledgment correlation, partial results, replay and command parsing. Static analysis and 19 Dart tests passed locally.
 - [x] Merge the [initial protocol PR #1](https://github.com/Gadainfo/gadainfo-sync/pull/1) after its required checks passed and the maintainer authorized merging.
-- [ ] Verify interoperability of the draft protocol with the real GadaInfo backend and Flutter adapters during integration.
+- [ ] Expand cross-implementation and cross-platform protocol conformance tests.
 
 ## Phase 2 — Reliable Dart engine
 
@@ -61,7 +61,7 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 - [x] Durable scoped command outcomes and acknowledgement outbox commit atomically with local effects. Duplicate delivery, lost acknowledgements, partial echoes and ambiguous commits are covered by disk-backed tests. See `docs/SERVER_COMMANDS.md`.
 - [x] Bind SDK command transport and storage to the same scope, reject changed content under a command ID and validate known record identity and expected revision.
-- [ ] Enforce authenticated server-derived organization, principal and installation authorization in the actual GadaInfo API and adapters.
+- [ ] Enforce authenticated server-derived organization, principal and installation authorization across compatible server implementations and adapters.
 - [x] Local-only deletion of a matching current acknowledged revision preserves its receipt and operation metadata and protects unsent edits. Authorized revocation and cross-device lifecycle policy remain follow-on work.
 - [x] Apply pinned form retention to accepted JSON payloads inside the verified receipt transaction and preserve receipt identity.
 - [x] Delete unreferenced local attachment content on explicit draft discard and verified record purge. Preserve verified media identities and referenced files in native encrypted storage. Physical flash erasure and authorized removal of inaccessible caches remain platform work.
@@ -70,45 +70,38 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Implement durable withdrawal of unexecuted commands, including pre-delivery cancellation, deferred targets, simultaneous target delivery, acknowledgement races and backward-compatible ledger reads. Protect applied effects and collector edits. See `docs/SERVER_COMMANDS.md`.
 - [ ] Coordinate multiple devices, reassignments, cancellation of applied corrections and authoritative stale-revision enforcement in the server integration. Local overlap, replay, unexecuted withdrawal and stale-record protection are tested.
 - [ ] Add authorized form archive and refresh, dataset refresh, approval/lock and access revocation commands only after their semantics are defined and tested.
-- [x] Expose local command outcome history, scoped status streams, open review draft counts, pending acknowledgement counts and command coordinator phases for application review and status UI. The server-side administrator activity view remains part of Phase 5.
+- [x] Expose local command outcome history, scoped status streams, open review draft counts, pending acknowledgement counts and command coordinator phases for application review and status UI. Host applications can build review and activity views from these APIs.
 
 ## Phase 4 — Flutter integration package
 
 - [x] Implement encrypted native SQLCipher storage, scoped key provisioning, indexed atomic transactions and Flutter secure-key provider. The first versioned schema rejects unsupported upgrades. Native process-kill recovery and simulated disk-full classification verified. See `docs/ENCRYPTED_STORAGE.md`.
-- [ ] Verify Android/iOS device credential behavior, backup exclusion, mobile storage exhaustion and future schema/key upgrades before production migration.
+- [ ] Verify Android/iOS device credential behavior, backup exclusion, mobile storage exhaustion and future schema/key upgrades before a stable release.
 - [x] Implement attachment queue with stable IDs, encrypted chunk BLOBs, SHA-256 integrity, bounded resumable transfers, scan-state gating, retry scheduling, rejected-file recovery, and receipt-driven retention. Core and native storage tests verify resumed transfers against fictional transports. See `docs/ATTACHMENTS.md`.
 - [x] Implement binary attachment HTTP chunk transfer with immutable manifest inspection and bounded request/response handling.
-- [x] Implement GadaInfo backend staged media expiry, resumable chunk replay, quota-aware private storage, ClamAV verification and originally enrolled installation correction references. Verified locally against the real Core API and a real ClamAV daemon using fictional content.
-- [ ] Support authorized attachment restoration on a newly assigned device; verify customer-owned storage and deployment behavior.
+- [ ] Support authorized attachment restoration on a newly assigned device; define authorization and integrity requirements.
 - [x] Integrate connectivity and app lifecycle events, automatic foreground sync and the scope-checked one-pass background worker helper. Distinguish connectivity hints from server reachability. Document Android and iOS constraints.
 - [x] Prioritize resumable reference dataset downloads for available forms and pinned local work. Test reconnect, overlapping triggers, pause/resume, credential refresh and server retry hints, plus encrypted background-worker ownership.
-- [ ] Register and verify OS-dispatched background jobs in the actual Android and iOS host apps.
+- [ ] Register and verify OS-dispatched background jobs in example Android and iOS host applications.
 - [ ] Add tests for crash/restart, overlapping triggers, switching organizations, logout, expired tokens, revoked credentials, partial uploads and offline drafts.
 - [ ] Test on physical Android and iOS devices with intermittent networks, slow links, and several days offline. Measure transferred bytes, memory and battery use.
 
-## Phase 5 — GadaInfo API and adapter
+## Phase 5 — Transport interoperability
 
-- [x] Implement the initial versioned sync API in `gadainfo-backend` with scoped form and dataset catalogs, pinned submission validation and replay, correction/deletion commands, durable acknowledgements and resumable private media. Verified in the development backend with isolated real services.
-- [ ] Verify compatibility during rollout, including customer-owned storage and supported collection dependencies.
-- [x] Implement user-session installation enrollment, renewal, revocation and scoped server-side tenant, form, permission and entitlement checks in the development backend.
-- [ ] Define and verify scoped unattended kiosk enrollment.
-- [x] Implement durable server operation deduplication, revision checks, scoped command dispatch, receipts and submission revision history for original-installation review in the development backend.
-- [ ] Complete review withdrawal, reassignment and cross-device reconciliation, and verify storage routing during deployment.
 - [x] Implement the reusable `gada_sync_http` native endpoint adapter with scoped token callbacks and configurable base URL, with no embedded keys.
-- [x] Implement the GadaInfo-specific native authentication and enrollment adapter, durable idempotent registration and revocation, short-lived scoped token renewal, capability negotiation and Flutter secure installation storage. Local adapter tests and isolated development API verification cover the lifecycle.
-- [ ] Integrate the host application's actual sign-in/refresh, logout and recovery UI with the adapter; verify deployed and mobile-device behavior.
-- [ ] Add dashboard controls for returning submissions, review reasons, command delivery status, retention policies and device scope. Preserve submitted revisions and reflect review state in analytics appropriately.
-- [x] Verify form closure revocation, original-installation corrections, local deletion command acknowledgement, attachment expiry and stable server response identity through the development Core API with fictional records.
-- [ ] Verify full form deletion and retention lifecycle, customer-owned storage, Flutter migration and deployed API compatibility.
+- [x] Implement the public GadaInfo authentication and enrollment adapter, including durable idempotent registration and revocation, short-lived scoped token renewal, capability negotiation and Flutter secure installation storage. See the [adapter documentation](../packages/gada_sync_gadainfo/README.md).
+- [x] Provide loopback adapter tests for credential recovery, enrollment, expiry, revocation and replay, and an optional compatibility smoke test for a locally operated API.
+- [ ] Expand interoperable server tests for form revocation, cross-device review, attachment expiry, installation authorization and stable receipt identity.
+- [ ] Define a scoped enrollment protocol for unattended collection devices.
+- [ ] Document host integration for authentication, session expiry, logout and review workflows.
 
-## Phase 6 — Replace existing Flutter synchronization
+## Phase 6 — Host application integration
 
-- [x] Audit the existing client storage and confirm the production migration strategy. The new GadaInfo mobile client starts with a fresh account/installation store because the new backend has no existing mobile users.
-- [x] Use a fresh SDK store for the first new-backend mobile release. Historic application data is outside this initial deployment scope by maintainer decision. Subsequent SDK updates must retain encrypted drafts, receipts and attachment identities.
-- [x] Switch the mobile client’s form catalog, draft saving, submission queue, synchronization status, media and retention to SDK entry points. The fictional local Flutter-to-development-API journey verifies durable offline reopening and same-record revision receipts. Physical-device and deployed verification remain open.
-- [x] Expose returned responses in the mobile submission list, reviewer reason, due date, marked questions and resubmission using the original pinned form and client identity. Local journey verifies a correction after receipt-driven payload purge.
-- [x] Run the Flutter host against isolated Core/Tenant APIs, with fictional offline draft and photo, durable reopen, receipt-driven purge, authorized correction and deletion. Refresh the user guide for these flows.
-- [ ] Release to staging with migration rehearsal and monitor a staged rollout.
+- [x] Expose reusable APIs for form catalogs, durable drafts, submission queues, synchronization status, media and retention.
+- [x] Expose returned-response metadata, reviewer reasons, due dates, affected fields and resubmission with pinned form and record identity.
+- [x] Exercise offline reopen, receipt-driven purge, authorized correction and deletion in the SDK conformance journey.
+- [ ] Provide an independent example application exercising these capabilities against the reference server.
+- [ ] Verify encrypted storage and credential upgrades preserve queued drafts, receipts and attachment identities.
+- [ ] Test the integration on physical Android and iOS devices with intermittent connectivity.
 
 ## Phase 7 — Independent adoption and release
 
@@ -119,15 +112,9 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [ ] Publish protocol conformance fixtures, architecture, quickstart, troubleshooting, API docs and contribution templates. Include safe defaults and observable failure states.
 - [ ] Review dependency licences, security model, supply chain, accessibility of sample UI and support expectations. Obtain maintainer review before a public package release.
 - [ ] Release versioned packages to pub.dev under an organization-controlled verified publisher. Publish release notes and compatibility guidance.
-- [ ] Document sector-neutral SDG relevance, deployment independence and demonstrated reliability for open-source grant and digital public good applications.
+- [ ] Document deployment independence, accessibility, public-interest use cases and reproducible reliability evidence.
 - [ ] Plan a TypeScript SDK covering browser IndexedDB and Node.js storage, sharing protocol conformance fixtures. Preserve platform-appropriate credentials, media and scheduling behavior.
-
-## Phase 8 — GadaPulse
-
-- [ ] Provision a fictional customer feedback project, form, branch/terminal configuration, NPS indicator, dashboard, alerts and agent through GadaInfo.
-- [ ] Create an offline-first Flutter kiosk with neutral NPS ratings, attention animation, anonymous submission and QR collection flow. Use scoped device authorization and immediate local retention cleanup after verified acknowledgment.
-- [ ] Verify end-to-end behavior across multiple simulated locations, network outages, repeated taps, re-enrollment and review permissions.
 
 ## Release gates
 
-The SDK is ready for a public first stable release when the independently operated server and GadaInfo both pass protocol conformance and fault-injection tests, durable storage has been exercised on actual devices, the legacy Flutter migration preserves pending data, and documentation allows a developer to integrate a custom JSON form without relying on GadaInfo. Each future protocol change receives a compatibility assessment and a reviewed PR.
+The SDK is ready for a public first stable release when the independently operated server and GadaInfo both pass protocol conformance and fault-injection tests, durable storage has been exercised on actual devices, supported SDK upgrades preserve pending data, and documentation allows a developer to integrate a custom JSON form without relying on GadaInfo. Each future protocol change receives a compatibility assessment and a reviewed PR.

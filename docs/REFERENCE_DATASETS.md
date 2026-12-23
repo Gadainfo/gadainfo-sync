@@ -60,7 +60,7 @@ Implement `DatasetTransaction` within the same `SubmissionQueueTransaction` used
 
 Extend queue readiness and next-attempt queries to join the pinned form's dataset bindings to complete, available or archived versions. Exclude missing, partial, deleted and revoked versions. The outbox independently checks readiness during reservation. Preserve raw immutable queued data and receipts through changes in availability. Older forms without `datasetBindings` have no reference dependencies.
 
-The core uses fictional disk-backed tests for recovery, membership, versioning and transactional behavior. The native SQLCipher adapter provides encrypted persistence, and the GadaInfo development backend implements authenticated registry dataset catalogs, immutable versions, authorized item pagination and pinned selection validation. Physical-device verification and rollout remain integration work.
+The core uses fictional disk-backed tests for recovery, membership, versioning and transactional behavior. The native SQLCipher adapter provides encrypted persistence. The independent reference server implements scoped dataset catalogs, immutable versions, item pagination and pinned selection validation. Physical-device verification remains open.
 
 The [synchronization lifecycle guide](SYNC_LIFECYCLE.md) describes how automatic passes select incomplete versions required by available forms and pinned local work.
 

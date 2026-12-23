@@ -4,7 +4,7 @@ The Dart core implements one bounded upload pass, independent of Flutter and the
 
 ## Bind adapters to an authenticated scope
 
-Both adapters expose the same `SyncScope`, composed of a stable backend deployment identifier, organization, principal and installation identifiers. The deployment identifier prevents a queue from being reused with a different backend that happens to use the same record or account identifiers. The adapter is responsible for configuring this identity consistently with its actual endpoint. For a kiosk, the principal can be a scoped installation identity. The backend must derive the authorized scope from credentials, and the transport must use those credentials for every request. The SDK compares scopes before reading, before upload and before/after applying receipts. Adapters must never change the authenticated identity underneath an active upload session.
+Both adapters expose the same `SyncScope`, composed of a stable backend deployment identifier, organization, principal and installation identifiers. The deployment identifier prevents a queue from being reused with a different backend that happens to use the same record or account identifiers. The adapter is responsible for configuring this identity consistently with its actual endpoint. For unattended collection, the principal can be a scoped installation identity. The backend must derive the authorized scope from credentials, and the transport must use those credentials for every request. The SDK compares scopes before reading, before upload and before/after applying receipts. Adapters must never change the authenticated identity underneath an active upload session.
 
 ## Storage adapter contract
 

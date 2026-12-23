@@ -90,7 +90,7 @@ Command outcomes are persisted and acknowledged with exact receipt echoes. Defer
 - Atomic accepted records and receipts in SQLite; duplicate uploads recover the stable receipt and changed payloads under existing operation IDs are rejected. Rejected attempts retain a fingerprint and error outcome.
 - No general submission download endpoint. Accepted records can be inspected through the local administrative CLI.
 - Return-to-draft and deletion commands, exact acknowledgement echoes, correction authorization and retained revision history operate within one enrolled installation. Withdrawal commands, closing an applied review without a correction, cross-device reassignment and scanner-verified attachments remain follow-on reference-server work. Unimplemented attachment endpoints and attachment references fail explicitly.
-- The server is bound to IPv4 loopback and uses an unencrypted local SQLite database. Use it only with fictional records for development and interoperability tests. GadaInfo production storage routing, enrollment, access controls, media scanning and deployment are separate integrations.
+- The server is bound to IPv4 loopback and uses an unencrypted local SQLite database. Use it only with fictional records for development and interoperability tests. A deployment intended for real data requires appropriate durable storage, authorization, encryption and media scanning.
 
 ## Verification
 
