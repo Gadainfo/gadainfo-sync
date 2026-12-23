@@ -6,7 +6,7 @@ Contributions of all kinds are welcome. You can help improve documentation, exam
 
 1. Discuss substantial protocol or public API changes in an issue before implementation.
 2. Fork the repository and create a focused branch from `main`. Maintainers may create branches directly.
-3. Make your change with fictional data and update relevant documentation and fixtures. Never include credentials, customer data or production configuration.
+3. Make your change with fictional data and update relevant documentation and fixtures. Never include credentials, customer data or production configuration. Keep documentation, issues, pull requests and examples focused on the public SDK, protocol and reproducible integrations. Confidential application plans, unreleased product details and private operational information belong outside the public project.
 4. Run the applicable checks below and open a pull request with the behavior, compatibility impact and verification evidence.
 5. Respond to review feedback. Maintainers merge through the protected branch after required checks pass.
 

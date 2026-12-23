@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Use fictional data. For security issues, please use private vulnerability reporting.
+      value: Use fictional data and sanitized logs. Exclude credentials, personal information and private deployment details. For security issues, please use private vulnerability reporting.
   - type: textarea
     id: description
     attributes:
