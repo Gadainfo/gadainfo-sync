@@ -424,9 +424,7 @@ final class ServerCommandCoordinator {
       if (current == null) {
         return _receipt(command, 'deferred', code: 'receipt_unavailable');
       }
-      await tx.put(current._purged());
-      await _outbox._purgeUnusedAttachmentContent(tx, current.attachmentIds);
-      await _outbox._pruneUnlinkedForClient(tx, current.clientId);
+      await _outbox._purgeAccepted(tx, current);
       return _receipt(command, 'applied');
     }
     return _returnToDraft(tx, command, current);

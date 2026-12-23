@@ -103,11 +103,11 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 
 ## Phase 6 — Replace existing Flutter synchronization
 
-- [ ] Audit current encrypted storage, draft data, attachment references, form caches and pending submissions. Document the migration mapping and rollback path.
-- [ ] Introduce a tested, resumable migration that verifies counts, IDs, payloads and attachments before retiring legacy storage. Preserve unsynced data and existing receipt identity across updates.
-- [ ] Switch normal form download, save draft, submit, sync status, media and local retention flows to SDK entry points. Remove superseded sync logic only after parity and recovery tests pass.
-- [ ] Provide an accessible correction inbox, affected question highlighting, reason, deadline and resubmission workflow. Show local-only vs server-confirmed state throughout the app.
-- [ ] Run full Flutter-to-backend offline capture/reconnect/correction/purge journey against an isolated stack. Refresh user guide screenshots and generated artifacts in both themes when affected.
+- [x] Audit the existing client storage and confirm the production migration strategy. The new GadaInfo mobile client starts with a fresh account/installation store because the new backend has no existing mobile users.
+- [x] Use a fresh SDK store for the first new-backend mobile release. Historic application data is outside this initial deployment scope by maintainer decision. Subsequent SDK updates must retain encrypted drafts, receipts and attachment identities.
+- [x] Switch the mobile client’s form catalog, draft saving, submission queue, synchronization status, media and retention to SDK entry points. The fictional local Flutter-to-development-API journey verifies durable offline reopening and same-record revision receipts. Physical-device and deployed verification remain open.
+- [x] Expose returned responses in the mobile submission list, reviewer reason, due date, marked questions and resubmission using the original pinned form and client identity. Local journey verifies a correction after receipt-driven payload purge.
+- [x] Run the Flutter host against isolated Core/Tenant APIs, with fictional offline draft and photo, durable reopen, receipt-driven purge, authorized correction and deletion. Refresh the user guide for these flows.
 - [ ] Release to staging with migration rehearsal and monitor a staged rollout.
 
 ## Phase 7 — Independent adoption and release

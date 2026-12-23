@@ -34,4 +34,6 @@
 
 - GadaInfo-specific user-session enrollment adapter with durable client-generated identity, idempotent registration, scoped token refresh, capability negotiation, explicit revocation recovery, and Flutter secure installation credentials with exclusive ownership. The shared bounded HTTP transport preserves typed renewal failures.
 
+- Explicit receipt-preserving local purge for current acknowledged responses. Protects pending work and open corrections, and shares atomic attachment cleanup with server-issued deletion commands.
+
 The SDK remains in prerelease development. Physical mobile-device storage and OS job execution verification, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.

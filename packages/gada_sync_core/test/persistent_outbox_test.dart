@@ -122,6 +122,8 @@ void main() {
     expect(correction.clientId, initial.clientId);
     expect(correction.operationId, isNot(initial.operationId));
     await expectLater(
+        outbox.purgeAccepted(initial.operationId), throwsStateError);
+    await expectLater(
         outbox.createCorrectionDraft(initial.clientId, correction: command),
         throwsStateError);
     await expectLater(
@@ -163,6 +165,26 @@ void main() {
     await expectLater(
         outbox.createCorrectionDraft(initial.clientId, correction: command),
         throwsStateError);
+  });
+
+  test(
+      'explicit local purge preserves receipt across restart and rejects pending work',
+      () async {
+    final item = upload(1, attendance: 'FICTIONAL-LOCAL-PURGE');
+    await outbox.enqueue(item);
+    await expectLater(outbox.purgeAccepted(item.operationId), throwsStateError);
+    await sync(
+        Transport(scope, (batch) => reply(batch.submissions.map(accept))));
+    final receipt =
+        (await outbox.findOperation(item.operationId))!.receipt!.toJson();
+    await outbox.purgeAccepted(item.operationId);
+    outbox = reopen();
+    await outbox.purgeAccepted(item.operationId);
+    final entry = (await outbox.findOperation(item.operationId))!;
+    expect(entry.payloadPurged, isTrue);
+    expect(entry.receipt!.toJson(), receipt);
+    expect(await file.readAsString(), isNot(contains('FICTIONAL-LOCAL-PURGE')));
+    await expectLater(outbox.enqueue(item), throwsStateError);
   });
 
   test('two editors cannot save against the same draft version', () async {
