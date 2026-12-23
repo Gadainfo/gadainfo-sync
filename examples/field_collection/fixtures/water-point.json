@@ -1,0 +1,24 @@
+{
+  "type": "form_definition",
+  "protocolVersion": "1.0",
+  "formId": "water-point-inspection",
+  "version": 1,
+  "title": "Water point inspection",
+  "dataSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "siteId": {"type": "string", "title": "Site identifier", "minLength": 1},
+      "condition": {
+        "type": "string",
+        "title": "Water point condition",
+        "enum": ["Operational", "Needs repair", "Unavailable"]
+      },
+      "notes": {"type": "string", "title": "Field notes"}
+    },
+    "required": ["siteId", "condition"],
+    "additionalProperties": false
+  },
+  "uiSchema": {"order": ["siteId", "condition", "notes"]},
+  "retention": "retain"
+}

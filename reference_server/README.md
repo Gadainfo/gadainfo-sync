@@ -2,6 +2,8 @@
 
 Run the GadaInfo Sync protocol locally with your own JSON form definitions and fictional response data. This development reference server uses Python and SQLite, with JSON Schema 2020-12 validation. It implements scoped authentication, paginated form and reference-dataset catalogs, response validation, immutable operation deduplication, durable submission receipts and single-installation review commands.
 
+Try the [Flutter field collection example](../examples/field_collection/README.md) for an interactive walkthrough of the same local API.
+
 ## Run locally
 
 From the repository root, in a Python 3.10+ environment:

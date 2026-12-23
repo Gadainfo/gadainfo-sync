@@ -1,0 +1,25 @@
+name: field_collection_example
+description: Fictional offline field collection using the public GadaInfo Sync SDK.
+publish_to: none
+version: 0.1.0
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  gada_sync_flutter:
+    path: ../../packages/gada_sync_flutter
+  gada_sync_http:
+    path: ../../packages/gada_sync_http
+  sqlite3: ^3.9.3
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_secure_storage: ^11.2.0
+  lints: ^6.1.0
+flutter:
+  uses-material-design: true
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher
