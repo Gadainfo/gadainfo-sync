@@ -22,4 +22,4 @@ await pass.close();
 http.close();
 ```
 
-The host implements authentication and credential refresh, uses a scope-specific bearer token, and retires the transport on logout or scope change. The adapter uses standard TLS validation and disables redirects. The GadaInfo API implementation is a separate roadmap milestone.
+The host implements authentication and credential refresh, uses a scope-specific bearer token, and retires the transport on logout or scope change. The adapter uses standard TLS validation and disables redirects. For GadaInfo enrollment, token renewal and revocation, use [gada_sync_gadainfo](../gada_sync_gadainfo/README.md), which reuses the same bounded HTTP connection.

@@ -24,6 +24,10 @@ dart pub get
 dart format --output=none --set-exit-if-changed .
 dart analyze --fatal-infos
 dart test
+cd ../gada_sync_gadainfo
+dart pub get
+dart analyze --fatal-infos
+dart test
 ```
 
 The public protocol and fixtures are shared across language implementations. When changing the wire format, update the JSON Schema, fixture coverage, protocol documentation and affected SDK tests together.

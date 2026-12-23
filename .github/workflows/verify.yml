@@ -42,6 +42,14 @@ jobs:
         working-directory: packages/gada_sync_http
       - run: dart test
         working-directory: packages/gada_sync_http
+      - run: dart pub get
+        working-directory: packages/gada_sync_gadainfo
+      - run: dart format --output=none --set-exit-if-changed .
+        working-directory: packages/gada_sync_gadainfo
+      - run: dart analyze --fatal-infos
+        working-directory: packages/gada_sync_gadainfo
+      - run: dart test
+        working-directory: packages/gada_sync_gadainfo
   sqlite-native:
     runs-on: ubuntu-latest
     defaults:

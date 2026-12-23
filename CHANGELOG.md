@@ -32,4 +32,6 @@
 
 - Independent loopback reference server with SQLite-backed scoped enrollment, immutable versions, scoped cursors, authoritative JSON Schema and reference selection validation, durable receipt replay and a real encrypted SDK offline/reconnect integration test. Return-to-draft and deletion commands now support durable receipt echoes, correction revision history and an additive reference-database upgrade. Withdrawal and scanned attachments remain follow-on work.
 
+- GadaInfo-specific user-session enrollment adapter with durable client-generated identity, idempotent registration, scoped token refresh, capability negotiation, explicit revocation recovery, and Flutter secure installation credentials with exclusive ownership. The shared bounded HTTP transport preserves typed renewal failures.
+
 The SDK remains in prerelease development. Physical mobile-device storage and OS job execution verification, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.

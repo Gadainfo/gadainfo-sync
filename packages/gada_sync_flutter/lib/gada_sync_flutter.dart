@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 export 'package:gada_sync_core/gada_sync_core.dart';
 export 'src/lifecycle.dart';
+export 'src/gadainfo_installation_store.dart';
 export 'package:gada_sync_sqlite/gada_sync_sqlite.dart';
 
 /// Device credential storage for the SDK's per-scope database keys. A separate

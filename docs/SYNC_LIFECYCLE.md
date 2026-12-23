@@ -4,7 +4,7 @@ The SDK provides a bounded synchronization pass, an automatic foreground schedul
 
 ## Foreground setup
 
-Use the same store for form editing, draft submission and synchronization. The transport instances are created by the host app and must be bound to the active scope.
+Use the same store for form editing, draft submission and synchronization. The transport instances are created by the host app and must be bound to the active scope. For GadaInfo authentication, the [GadaInfo enrollment and connection guide](../packages/gada_sync_gadainfo/README.md) supplies the scope, capability-gated transports and secure installation store.
 
 ```dart
 final store = await openFlutterSyncStore(scope: authenticatedScope);
@@ -89,7 +89,7 @@ The elapsed budget is checked before starting subsequent stages. It does not imp
 
 ## Verification and remaining work
 
-Automated tests cover dependency-aware downloads, coalesced reconnect triggers, committed local work, suspension during a request, credential refresh, server throttling, stale Flutter connectivity checks and exclusive foreground/background database ownership. Native SQLCipher tests verify historical draft dataset selection. Actual Android/iOS job registration, background execution, battery/network measurements and the GadaInfo HTTP adapters remain release milestones. See the [roadmap](ROADMAP.md) for current status.
+Automated tests cover dependency-aware downloads, coalesced reconnect triggers, committed local work, suspension during a request, credential refresh, server throttling, stale Flutter connectivity checks and exclusive foreground/background database ownership. Native SQLCipher tests verify historical draft dataset selection. Actual Android/iOS job registration, background execution, battery/network measurements and deployed API compatibility remain release milestones. See the [roadmap](ROADMAP.md) for current status.
 
 Flutter lifecycle APIs and connectivity behavior are described in the [AppLifecycleListener documentation](https://api.flutter.dev/flutter/widgets/AppLifecycleListener-class.html) and [connectivity_plus package documentation](https://pub.dev/packages/connectivity_plus).
 
