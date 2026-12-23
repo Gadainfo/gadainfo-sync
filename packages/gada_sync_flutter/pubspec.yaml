@@ -14,6 +14,9 @@ dependencies:
     path: ../gada_sync_core
   gada_sync_sqlite:
     path: ../gada_sync_sqlite
+  gada_sync_gadainfo:
+    path: ../gada_sync_gadainfo
+  sqlite3: ^3.9.3
   flutter_secure_storage: ^11.2.0
   connectivity_plus: ">=6.1.5 <8.0.0"
   path: ^1.9.1

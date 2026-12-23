@@ -16,6 +16,7 @@ An open-source, JSON-first synchronization toolkit for reliable offline data col
 - [Offline attachments and resumable transfers](docs/ATTACHMENTS.md)
 - [Automatic synchronization and Flutter lifecycle](docs/SYNC_LIFECYCLE.md)
 - [Native HTTP transport and endpoint contract](docs/HTTP_TRANSPORT.md)
+- [GadaInfo authentication and installation adapter](packages/gada_sync_gadainfo/README.md)
 - [Independent local reference server](reference_server/README.md)
 - [Pure Dart core package](packages/gada_sync_core/README.md)
 - [Changelog](CHANGELOG.md)

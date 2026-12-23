@@ -95,7 +95,8 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Implement durable server operation deduplication, revision checks, scoped command dispatch, receipts and submission revision history for original-installation review in the development backend.
 - [ ] Complete review withdrawal, reassignment and cross-device reconciliation, and verify storage routing during deployment.
 - [x] Implement the reusable `gada_sync_http` native endpoint adapter with scoped token callbacks and configurable base URL, with no embedded keys.
-- [ ] Connect the GadaInfo-specific authentication and installation enrollment adapter to the versioned GadaInfo endpoints.
+- [x] Implement the GadaInfo-specific native authentication and enrollment adapter, durable idempotent registration and revocation, short-lived scoped token renewal, capability negotiation and Flutter secure installation storage. Local adapter tests and isolated development API verification cover the lifecycle.
+- [ ] Integrate the host application's actual sign-in/refresh, logout and recovery UI with the adapter; verify deployed and mobile-device behavior.
 - [ ] Add dashboard controls for returning submissions, review reasons, command delivery status, retention policies and device scope. Preserve submitted revisions and reflect review state in analytics appropriately.
 - [x] Verify form closure revocation, original-installation corrections, local deletion command acknowledgement, attachment expiry and stable server response identity through the development Core API with fictional records.
 - [ ] Verify full form deletion and retention lifecycle, customer-owned storage, Flutter migration and deployed API compatibility.
