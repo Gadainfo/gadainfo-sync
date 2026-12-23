@@ -4,6 +4,16 @@ An open-source, JSON-first synchronization toolkit for reliable offline data col
 
 **Status: early prerelease development.** The SDK is designed for independent applications that need reliable offline JSON data collection.
 
+## See offline collection in action
+
+The [independent Flutter example](examples/field_collection/README.md) connects to the included reference API. The screens below were captured from a tested workflow with fictional water point inspections, encrypted local storage, verified HTTP receipts and a server-issued correction.
+
+| Capture offline | Wait to sync | Review a returned record | Verify the correction |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/01-offline-collection.png" width="205" alt="JSON-defined inspection form filled in offline mode"> | <img src="docs/screenshots/02-pending-sync.png" width="205" alt="One locally persisted record pending synchronization"> | <img src="docs/screenshots/04-review-request.png" width="205" alt="Returned record with a server-issued correction reason"> | <img src="docs/screenshots/05-correction-accepted.png" width="205" alt="Accepted correction with a verified revision-two receipt"> |
+
+[Run the example](examples/field_collection/README.md) · [Explore the independent reference API](reference_server/README.md) · [See an initial accepted receipt](docs/screenshots/03-accepted-receipt.png)
+
 ## Protocol and roadmap
 
 - [Development roadmap](docs/ROADMAP.md)

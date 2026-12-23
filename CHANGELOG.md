@@ -36,4 +36,6 @@
 
 - Explicit receipt-preserving local purge for current acknowledged responses. Protects pending work and open corrections, and shares atomic attachment cleanup with server-issued deletion commands.
 
+- Independent Flutter field collection example with a fictional JSON Schema, reproducible screenshot captures and end-to-end widget coverage against the local reference API.
+
 The SDK remains in prerelease development. Physical mobile-device storage and OS job execution verification, cross-device command lifecycle, cross-platform schema conformance, and backend adapters are planned work.

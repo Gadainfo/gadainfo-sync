@@ -99,7 +99,7 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Expose reusable APIs for form catalogs, durable drafts, submission queues, synchronization status, media and retention.
 - [x] Expose returned-response metadata, reviewer reasons, due dates, affected fields and resubmission with pinned form and record identity.
 - [x] Exercise offline reopen, receipt-driven purge, authorized correction and deletion in the SDK conformance journey.
-- [ ] Provide an independent example application exercising these capabilities against the reference server.
+- [x] Provide an independent example application exercising these capabilities against the reference server. See the [Flutter field collection example](../examples/field_collection/README.md) and the verified offline/review widget test.
 - [ ] Verify encrypted storage and credential upgrades preserve queued drafts, receipts and attachment identities.
 - [ ] Test the integration on physical Android and iOS devices with intermittent connectivity.
 
@@ -108,7 +108,7 @@ The protocol pulls definitions and reference datasets, uploads submissions, and 
 - [x] Create an independent local reference server for scoped enrollment, versioned JSON form and dataset catalogs, schema and dataset validation, durable submission deduplication and receipts. See the [reference server quickstart](../reference_server/README.md).
 - [x] Implement return-to-draft and deletion commands, durable exact command receipts, scoped correction revision checks and retained server history in the local reference server.
 - [ ] Implement command withdrawal, applied-review closing, cross-device reassignment and scanner-confirmed attachments in the reference server.
-- [ ] Provide a custom Flutter collection example with fictional JSON schemas and the independent backend.
+- [x] Provide a custom Flutter collection example with a fictional JSON schema and the independent backend. See [the runnable example](../examples/field_collection/README.md).
 - [ ] Publish protocol conformance fixtures, architecture, quickstart, troubleshooting, API docs and contribution templates. Include safe defaults and observable failure states.
 - [ ] Review dependency licences, security model, supply chain, accessibility of sample UI and support expectations. Obtain maintainer review before a public package release.
 - [ ] Release versioned packages to pub.dev under an organization-controlled verified publisher. Publish release notes and compatibility guidance.
