@@ -853,6 +853,30 @@ final class PersistentSubmissionOutbox implements SubmissionOutbox {
     }
   }
 
+  /// Explicitly remove the local payload of a current, acknowledged operation.
+  /// The verified receipt and operation identity survive for command replay and
+  /// future authorized correction snapshots. Pending work cannot be discarded
+  /// through this method, and a stale operation cannot purge a newer revision.
+  Future<void> purgeAccepted(String operationId) =>
+      _transaction(_store, (tx) async {
+        final entry = await tx.findOperation(operationId);
+        if (entry == null ||
+            !entry.isCurrent ||
+            entry.state != QueuedSubmissionState.accepted ||
+            await tx.findDraftForClient(entry.clientId) != null) {
+          throw StateError(
+              'Only a current acknowledged response without an open draft can be purged');
+        }
+        await _purgeAccepted(tx, entry);
+      });
+
+  Future<void> _purgeAccepted(
+      SubmissionQueueTransaction tx, QueuedSubmission entry) async {
+    await tx.put(entry._purged());
+    await _purgeUnusedAttachmentContent(tx, entry.attachmentIds);
+    await _pruneUnlinkedForClient(tx, entry.clientId);
+  }
+
   /// Return a never-attempted pending operation to an editable draft with a
   /// fresh operation ID. This enables recovery from rejected upload dependencies
   /// without changing an operation that might have reached the backend.
